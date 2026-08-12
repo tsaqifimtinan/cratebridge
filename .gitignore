@@ -1,0 +1,4 @@
+# Generated output — regenerate with: python3 serato2rekordbox.py -o rekordbox.xml
+rekordbox.xml
+
+__pycache__/
