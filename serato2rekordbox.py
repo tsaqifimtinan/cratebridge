@@ -425,16 +425,56 @@ def build_xml(tracks, crates):
 # ------------------------------------------------------------------------ CLI
 
 
-def convert(serato_dir, out):
+def parse_selection(text, n):
+    """'1,3,7-9' -> [0, 2, 6, 7, 8]. Blank or 'all' means every crate."""
+    text = text.strip().lower()
+    if text in ("", "all"):
+        return list(range(n))
+    picked = set()
+    for part in text.split(","):
+        lo, _, hi = part.partition("-")
+        lo, hi = int(lo), int(hi or lo)
+        if not 1 <= lo <= hi <= n:
+            raise ValueError(f"out of range: {part.strip()}")
+        picked.update(range(lo - 1, hi))
+    return sorted(picked)
+
+
+def pick_crates(crates):
+    """Show the crates with their track counts, return the ones the user picked."""
+    names = [" / ".join(parts) for parts, _ in crates]
+    w = min(max((len(n) for n in names), default=0), 50)
+    for i, (name, (_, paths)) in enumerate(zip(names, crates), 1):
+        # ponytail: raw crate entries, no disk access — the summary line below
+        # reports how many turned out missing/unreadable.
+        print(f"{i:>3}  {name:<{w}}  {len(paths):>5}", file=sys.stderr)
+    total = sum(len(paths) for _, paths in crates)
+    print(f"\n{total} entries in {len(crates)} crates", file=sys.stderr)
+
+    while True:
+        # the prompt goes to stderr too: stdout may be the XML itself (-o -)
+        print("select (e.g. 1,3,7-9 / blank = all): ", end="", file=sys.stderr, flush=True)
+        try:
+            sel = parse_selection(input(), len(crates))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            continue
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("\ncancelled")
+        return [crates[i] for i in sel]
+
+
+def convert(serato_dir, out, choose=True):
     subcrates = Path(serato_dir) / "Subcrates"
     if not subcrates.is_dir():
         sys.exit(f"no Subcrates directory under {serato_dir}")
 
-    crates, wanted = [], []
-    for f in sorted(subcrates.glob("*.crate")):
-        paths = crate_tracks(f)
-        crates.append((crate_name(f.stem), paths))
-        wanted.extend(paths)
+    crates = [(crate_name(f.stem), crate_tracks(f))
+              for f in sorted(subcrates.glob("*.crate"))]
+    # ponytail: no tty means piped/scripted — convert everything rather than hang on input()
+    if choose and sys.stdin.isatty():
+        crates = pick_crates(crates)
+    wanted = [p for _, paths in crates for p in paths]
 
     tracks, missing, unreadable = [], 0, 0
     for path in dict.fromkeys(wanted):  # dedupe, keep crate order
@@ -460,9 +500,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("serato_dir", nargs="?", default=str(Path.home() / "Music/_Serato_"))
     ap.add_argument("-o", "--output", default="-", help="output XML (default: stdout)")
+    ap.add_argument("-a", "--all", action="store_true",
+                    help="convert every crate without asking")
     args = ap.parse_args()
     out = sys.stdout.buffer if args.output == "-" else args.output
-    convert(args.serato_dir, out)
+    convert(args.serato_dir, out, choose=not args.all)
 
 
 if __name__ == "__main__":

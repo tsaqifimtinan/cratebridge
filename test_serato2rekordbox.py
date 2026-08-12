@@ -32,6 +32,20 @@ def test_crate_names():
     print(f"  names: {len(names)} crates, max depth {max(len(n) for n in names)}")
 
 
+def test_parse_selection():
+    assert s2r.parse_selection("1,3,7-9", 89) == [0, 2, 6, 7, 8]
+    assert s2r.parse_selection("", 5) == s2r.parse_selection("all", 5) == [0, 1, 2, 3, 4]
+    assert s2r.parse_selection(" 2 , 1 ", 5) == [0, 1], "whitespace, dedupe, sorted"
+    assert s2r.parse_selection("3-3", 5) == [2]
+    for bad in ("0", "90", "abc", "5-2", "1,", "-3"):
+        try:
+            s2r.parse_selection(bad, 89)
+        except ValueError:
+            continue
+        assert False, f"accepted bad selection {bad!r}"
+    print("  selection: ranges, dedupe and bounds ok")
+
+
 def test_known_track():
     """Verified by hand off the raw bytes: BPM 80.0, cues at 96/12096/48096 ms
     coloured from Serato's default palette (#cc0000, #cc8800, #0000cc)."""
@@ -105,8 +119,8 @@ def _all_crates():
 
 
 if __name__ == "__main__":
-    for fn in (test_crate_parsing, test_crate_names, test_known_track,
-               test_wav_path, test_xml_is_valid):
+    for fn in (test_crate_parsing, test_crate_names, test_parse_selection,
+               test_known_track, test_wav_path, test_xml_is_valid):
         print(fn.__name__)
         fn()
     print("ok")
