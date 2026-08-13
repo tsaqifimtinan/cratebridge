@@ -10,11 +10,12 @@ import argparse
 import base64
 import os
 import re
+import shutil
 import struct
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 # ---------------------------------------------------------------- crate files
 
@@ -345,6 +346,14 @@ def read_track(path):
 
 
 # ------------------------------------------------------------------ XML output
+#
+# The library is held as two plain dicts between parsing and writing:
+#
+#   tracks     {absolute path: <TRACK> element}   insertion-ordered
+#   playlists  {name_parts tuple: [absolute paths]}
+#
+# Playlists reference paths, never TrackIDs — build_xml renumbers the collection on
+# every write, so an ID is a serialization detail that can't go stale or collide.
 
 
 def _clean(s):
@@ -356,51 +365,127 @@ def _location(path):
     return "file://localhost" + quote(path, safe="/")
 
 
-def build_xml(tracks, crates):
-    """tracks: [read_track dict]. crates: [(name_parts, [paths])]."""
-    ids = {t["location"]: i + 1 for i, t in enumerate(tracks)}
+def _path_of(location):
+    """Inverse of _location. rekordbox's own exports omit the `localhost`."""
+    for prefix in ("file://localhost", "file://"):
+        if location.startswith(prefix):
+            return unquote(location[len(prefix):])
+    return ""
 
+
+def track_element(t):
+    """A <TRACK> element for one read_track dict. TrackID is assigned at write time."""
+    attrs = {
+        "Name": _clean(t["name"]),
+        "Artist": _clean(t["artist"]),
+        "Album": _clean(t["album"]),
+        "Genre": _clean(t["genre"]),
+        "Kind": t["kind"],
+        "Size": str(t["size"]),
+        # Omitted rather than zeroed when unknown, so rekordbox fills them in
+        # on analysis instead of trusting a bogus 0.
+        "TotalTime": str(int(round(t["duration"]))) if t["duration"] else "",
+        "SampleRate": str(t["samplerate"]) if t["samplerate"] else "",
+        "BitRate": str(t["bitrate"]) if t["bitrate"] else "",
+        "Tonality": _clean(t["key"]),
+        "AverageBpm": f"{t['grid'][0][1]:.2f}" if t["grid"] else "",
+        "Location": _location(t["location"]),
+    }
+    el = ET.Element("TRACK", {k: v for k, v in attrs.items() if v})
+
+    for pos, bpm in t["grid"]:
+        ET.SubElement(el, "TEMPO", Inizio=f"{pos:.3f}", Bpm=f"{bpm:.2f}",
+                      Metro="4/4", Battito="1")
+
+    for idx, ms, (r, g, b), label in t["cues"]:
+        start = f"{ms / 1000.0:.3f}"  # Serato stores ms, rekordbox wants seconds
+        ET.SubElement(el, "POSITION_MARK", Name=_clean(label), Type="0", Start=start,
+                      Num=str(idx), Red=str(r), Green=str(g), Blue=str(b))
+        # A memory cue alongside each hot cue, so CDJs can jump between them.
+        ET.SubElement(el, "POSITION_MARK", Name=_clean(label), Type="0",
+                      Start=start, Num="-1")
+    return el
+
+
+def parse_xml(source):
+    """(tracks, playlists) read out of an existing rekordbox XML (path or file object).
+
+    Track elements are kept as they were found rather than decoded back into
+    read_track dicts: that way fields we don't model — DateAdded, Rating, Colour,
+    whatever rekordbox wrote — survive a merge instead of being silently dropped.
+    """
+    root = ET.parse(source).getroot()
+
+    tracks, by_id = {}, {}
+    for el in root.findall("COLLECTION/TRACK"):
+        path = _path_of(el.get("Location", ""))
+        if not path:
+            continue
+        tracks[path] = el  # a duplicated Location collapses to one entry, by design
+        by_id[el.get("TrackID")] = path
+
+    playlists = {}
+
+    def walk(node, parts):
+        for child in node.findall("NODE"):
+            key = parts + (child.get("Name", ""),)
+            if child.get("Type") != "1":
+                walk(child, key)  # ponytail: empty folders vanish — they hold nothing
+                continue
+            # KeyType 1 means Key is a Location; rekordbox writes both kinds.
+            by_location = child.get("KeyType") == "1"
+            paths = []
+            for e in child.findall("TRACK"):
+                k = e.get("Key", "")
+                path = _path_of(k) if by_location else by_id.get(k, "")
+                if path:
+                    paths.append(path)
+            playlists[key] = paths
+
+    root_node = root.find("PLAYLISTS/NODE")
+    if root_node is not None:
+        walk(root_node, ())
+    return tracks, playlists
+
+
+def merge(tracks, playlists, new_tracks, crates):
+    """Fold this run's tracks and crates into `tracks`/`playlists`, in place.
+
+    A track already in the collection is updated, not duplicated: the fields we
+    generate win, anything else on the old element is kept. A crate converted in
+    this run replaces its playlist wholesale; every other playlist is left alone.
+    """
+    for t in new_tracks:
+        el = track_element(t)
+        old = tracks.get(t["location"])
+        if old is not None:
+            merged = dict(old.attrib)
+            merged.update(el.attrib)
+            el.attrib = merged
+        tracks[t["location"]] = el  # existing key keeps its position in the dict
+
+    for parts, paths in crates:
+        playlists[tuple(parts)] = list(paths)
+    return tracks, playlists
+
+
+def build_xml(tracks, playlists):
+    """Serialize the two dicts above. Consumes the track elements (they're reparented)."""
     root = ET.Element("DJ_PLAYLISTS", Version="1.0.0")
     ET.SubElement(root, "PRODUCT", Name="rekordbox", Version="6.0.0", Company="AlphaTheta")
 
     collection = ET.SubElement(root, "COLLECTION", Entries=str(len(tracks)))
-    for t in tracks:
-        attrs = {
-            "TrackID": str(ids[t["location"]]),
-            "Name": _clean(t["name"]),
-            "Artist": _clean(t["artist"]),
-            "Album": _clean(t["album"]),
-            "Genre": _clean(t["genre"]),
-            "Kind": t["kind"],
-            "Size": str(t["size"]),
-            # Omitted rather than zeroed when unknown, so rekordbox fills them in
-            # on analysis instead of trusting a bogus 0.
-            "TotalTime": str(int(round(t["duration"]))) if t["duration"] else "",
-            "SampleRate": str(t["samplerate"]) if t["samplerate"] else "",
-            "BitRate": str(t["bitrate"]) if t["bitrate"] else "",
-            "Tonality": _clean(t["key"]),
-            "AverageBpm": f"{t['grid'][0][1]:.2f}" if t["grid"] else "",
-            "Location": _location(t["location"]),
-        }
-        el = ET.SubElement(collection, "TRACK", {k: v for k, v in attrs.items() if v})
+    ids = {}
+    for i, (path, el) in enumerate(tracks.items(), 1):
+        el.set("TrackID", str(i))
+        ids[path] = i
+        collection.append(el)
 
-        for pos, bpm in t["grid"]:
-            ET.SubElement(el, "TEMPO", Inizio=f"{pos:.3f}", Bpm=f"{bpm:.2f}",
-                          Metro="4/4", Battito="1")
-
-        for idx, ms, (r, g, b), label in t["cues"]:
-            start = f"{ms / 1000.0:.3f}"  # Serato stores ms, rekordbox wants seconds
-            ET.SubElement(el, "POSITION_MARK", Name=_clean(label), Type="0", Start=start,
-                          Num=str(idx), Red=str(r), Green=str(g), Blue=str(b))
-            # A memory cue alongside each hot cue, so CDJs can jump between them.
-            ET.SubElement(el, "POSITION_MARK", Name=_clean(label), Type="0",
-                          Start=start, Num="-1")
-
-    playlists = ET.SubElement(root, "PLAYLISTS")
-    root_node = ET.SubElement(playlists, "NODE", Type="0", Name="ROOT")
+    playlists_el = ET.SubElement(root, "PLAYLISTS")
+    root_node = ET.SubElement(playlists_el, "NODE", Type="0", Name="ROOT")
     folders = {(): root_node}
 
-    for parts, paths in crates:
+    for parts, paths in playlists.items():
         parent = root_node
         for depth in range(len(parts) - 1):
             key = tuple(parts[:depth + 1])
@@ -464,20 +549,45 @@ def pick_crates(crates):
         return [crates[i] for i in sel]
 
 
-def convert(serato_dir, out, choose=True):
+def list_crates(serato_dir):
+    """[(name_parts, [track paths])] for every crate. Cheap — small files only."""
     subcrates = Path(serato_dir) / "Subcrates"
     if not subcrates.is_dir():
-        sys.exit(f"no Subcrates directory under {serato_dir}")
+        raise FileNotFoundError(f"no Subcrates directory under {serato_dir}")
+    return [(crate_name(f.stem), crate_tracks(f))
+            for f in sorted(subcrates.glob("*.crate"))]
 
-    crates = [(crate_name(f.stem), crate_tracks(f))
-              for f in sorted(subcrates.glob("*.crate"))]
-    # ponytail: no tty means piped/scripted — convert everything rather than hang on input()
-    if choose and sys.stdin.isatty():
-        crates = pick_crates(crates)
-    wanted = [p for _, paths in crates for p in paths]
 
-    tracks, missing, unreadable = [], 0, 0
-    for path in dict.fromkeys(wanted):  # dedupe, keep crate order
+def load_or_empty(out):
+    """(tracks, playlists) to merge into: the existing XML at `out`, or empty dicts.
+
+    `out` is a path or an already-open stream; only a path that exists can be
+    merged into, so writing to stdout or a new file still starts from nothing.
+    """
+    if not isinstance(out, (str, os.PathLike)) or not os.path.exists(out):
+        return {}, {}
+    try:
+        return parse_xml(out)
+    except ET.ParseError as e:
+        # Never quietly overwrite a file we failed to understand.
+        raise ValueError(f"{out} isn't a readable rekordbox XML ({e}). "
+                         "Move it aside to start a fresh one.") from e
+
+
+def convert(crates, out, progress=None):
+    """Read the tracks in `crates`, merge them into the XML at `out`, return the counts.
+
+    Tracks and playlists already in `out` that this run doesn't touch are carried
+    over untouched; the previous file is copied to `<out>.bak` first. Prints
+    nothing — the GUI needs that, and the caller owns crate discovery (see
+    list_crates) so it can filter before the expensive read.
+    """
+    wanted = list(dict.fromkeys(p for _, paths in crates for p in paths))  # dedupe, keep order
+
+    new_tracks, missing, unreadable = [], 0, 0
+    for done, path in enumerate(wanted):
+        if progress:
+            progress(done, len(wanted))
         if not os.path.exists(path):
             missing += 1
             continue
@@ -485,15 +595,24 @@ def convert(serato_dir, out, choose=True):
         if t is None:
             unreadable += 1
             continue
-        tracks.append(t)
+        new_tracks.append(t)
 
-    build_xml(tracks, crates).write(out, encoding="UTF-8", xml_declaration=True)
+    tracks, playlists = load_or_empty(out)
+    merged = bool(tracks or playlists)
+    if merged:
+        shutil.copy2(out, f"{out}.bak")
+    merge(tracks, playlists, new_tracks, crates)
+    build_xml(tracks, playlists).write(out, encoding="UTF-8", xml_declaration=True)
 
-    cued = sum(1 for t in tracks if t["cues"])
-    gridded = sum(1 for t in tracks if t["grid"])
-    print(f"{len(tracks)} tracks ({cued} with cues, {gridded} with beatgrids), "
-          f"{len(crates)} playlists, {missing} missing, {unreadable} unreadable",
-          file=sys.stderr)
+    return {"tracks": len(new_tracks),
+            "cued": sum(1 for t in new_tracks if t["cues"]),
+            "gridded": sum(1 for t in new_tracks if t["grid"]),
+            "playlists": len(crates),
+            "missing": missing,
+            "unreadable": unreadable,
+            "merged": merged,
+            "total_tracks": len(tracks),
+            "total_playlists": len(playlists)}
 
 
 def main():
@@ -503,8 +622,27 @@ def main():
     ap.add_argument("-a", "--all", action="store_true",
                     help="convert every crate without asking")
     args = ap.parse_args()
+
+    try:
+        crates = list_crates(args.serato_dir)
+    except FileNotFoundError as e:
+        sys.exit(str(e))
+    # ponytail: no tty means piped/scripted — convert everything rather than hang on input()
+    if not args.all and sys.stdin.isatty():
+        crates = pick_crates(crates)
+
     out = sys.stdout.buffer if args.output == "-" else args.output
-    convert(args.serato_dir, out, choose=not args.all)
+    try:
+        s = convert(crates, out)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"{s['tracks']} tracks ({s['cued']} with cues, {s['gridded']} with beatgrids), "
+          f"{s['playlists']} playlists, {s['missing']} missing, {s['unreadable']} unreadable",
+          file=sys.stderr)
+    if s["merged"]:
+        print(f"merged into {args.output} ({s['total_tracks']} tracks, "
+              f"{s['total_playlists']} playlists in total; previous version saved as "
+              f"{args.output}.bak)", file=sys.stderr)
 
 
 if __name__ == "__main__":

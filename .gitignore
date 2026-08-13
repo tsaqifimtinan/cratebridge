@@ -1,4 +1,13 @@
 # Generated output — regenerate with: python3 serato2rekordbox.py -o rekordbox.xml
 rekordbox.xml
+*.bak
 
 __pycache__/
+
+# py2app build products
+.venv/
+build/
+dist/
+dmg/
+*.dmg
+icon.iconset/

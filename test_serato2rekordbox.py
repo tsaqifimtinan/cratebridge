@@ -86,12 +86,27 @@ def test_wav_path():
     assert False, "no readable .wav with cues found"
 
 
-def test_xml_is_valid():
-    tracks = [s2r.read_track(TRACK)]
-    crates = [(["GIGS", "PROMISE"], [str(TRACK)])]
+def _write(tracks, playlists):
+    """Serialize and reparse, the round trip every merge test needs."""
     buf = io.BytesIO()
-    s2r.build_xml(tracks, crates).write(buf, encoding="UTF-8", xml_declaration=True)
-    root = ET.fromstring(buf.getvalue())
+    s2r.build_xml(tracks, playlists).write(buf, encoding="UTF-8", xml_declaration=True)
+    buf.seek(0)
+    return buf
+
+
+def _fake(location, **over):
+    """A read_track dict without touching disk."""
+    t = {"location": location, "name": Path(location).stem, "artist": "", "album": "",
+         "genre": "", "key": "", "kind": "MP3 File", "size": 1, "duration": 0.0,
+         "samplerate": 0, "bitrate": 0, "grid": [], "cues": []}
+    t.update(over)
+    return t
+
+
+def test_xml_is_valid():
+    tracks, playlists = s2r.merge({}, {}, [s2r.read_track(TRACK)],
+                                  [(["GIGS", "PROMISE"], [str(TRACK)])])
+    root = ET.fromstring(_write(tracks, playlists).getvalue())
 
     track = root.find("COLLECTION/TRACK")
     assert track.get("Location").startswith("file://localhost/"), track.get("Location")
@@ -113,6 +128,87 @@ def test_xml_is_valid():
     print(f"  xml: {len(marks)} position marks, playlist nesting ok")
 
 
+def test_location_round_trip():
+    for p in ("/Users/dj/Music/a b & c.mp3", "/Users/dj/Música/naïve #1.aiff"):
+        assert s2r._path_of(s2r._location(p)) == p, p
+    # rekordbox writes the host-less form; we still have to read it back.
+    assert s2r._path_of("file:///Users/dj/x.mp3") == "/Users/dj/x.mp3"
+    print("  location: percent-encoding round-trips both spellings")
+
+
+def test_merge_leaves_other_runs_alone():
+    """Run 1 converts crate A, run 2 converts crate B: A must survive intact."""
+    first, plists = s2r.merge({}, {}, [_fake("/m/a.mp3")], [(["A"], ["/m/a.mp3"])])
+    xml = _write(first, plists)
+
+    tracks, playlists = s2r.parse_xml(xml)
+    assert list(tracks) == ["/m/a.mp3"] and list(playlists) == [("A",)], (tracks, playlists)
+
+    s2r.merge(tracks, playlists, [_fake("/m/b.mp3")], [(["B"], ["/m/b.mp3"])])
+    root = ET.fromstring(_write(tracks, playlists).getvalue())
+
+    locs = [e.get("Location") for e in root.findall("COLLECTION/TRACK")]
+    assert len(locs) == len(set(locs)) == 2, locs
+    names = {n.get("Name"): n for n in root.findall("PLAYLISTS/NODE/NODE")}
+    assert set(names) == {"A", "B"}, list(names)
+    # A's key still resolves after B's tracks were numbered into the collection.
+    ids = {e.get("TrackID"): e.get("Location") for e in root.findall("COLLECTION/TRACK")}
+    for name, node in names.items():
+        keys = [e.get("Key") for e in node.findall("TRACK")]
+        assert len(keys) == 1 and ids[keys[0]].endswith(f"{name.lower()}.mp3"), (name, keys)
+    print("  merge: previous crate and its playlist preserved")
+
+
+def test_merge_updates_in_place():
+    tracks, playlists = s2r.merge({}, {}, [_fake("/m/a.mp3", artist="Old")],
+                                  [(["A"], ["/m/a.mp3"])])
+    # Pretend rekordbox added its own field, as it does once you import.
+    tracks["/m/a.mp3"].set("DateAdded", "2026-01-01")
+    tracks, playlists = s2r.parse_xml(_write(tracks, playlists))
+
+    s2r.merge(tracks, playlists, [_fake("/m/a.mp3", artist="New", cues=[(0, 96, (1, 2, 3), "in")])],
+              [(["A"], ["/m/a.mp3"])])
+    root = ET.fromstring(_write(tracks, playlists).getvalue())
+
+    found = root.findall("COLLECTION/TRACK")
+    assert len(found) == 1, "same location must not duplicate"
+    assert found[0].get("Artist") == "New", found[0].attrib
+    assert found[0].get("DateAdded") == "2026-01-01", "unmodelled rekordbox field dropped"
+    assert len(found[0].findall("POSITION_MARK")) == 2, "cues not refreshed"
+    assert root.find("PLAYLISTS/NODE/NODE").get("Entries") == "1", "playlist duplicated entries"
+    print("  merge: track updated in place, foreign attributes kept")
+
+
+def test_convert_merges_file(tmp="/tmp/s2r_merge_test.xml"):
+    """The file-I/O half: second run merges and leaves a .bak of the first."""
+    for p in (tmp, tmp + ".bak"):
+        Path(p).unlink(missing_ok=True)
+
+    first = s2r.convert([(["GIGS", "PROMISE"], [str(TRACK)])], tmp)
+    assert first["merged"] is False and first["total_tracks"] == 1, first
+
+    second = s2r.convert([(["techno"], ["/nope/gone.mp3"])], tmp)
+    assert second["merged"] is True and second["missing"] == 1, second
+    assert second["total_tracks"] == 1, "run 2 read no tracks but must keep run 1's"
+    assert second["total_playlists"] == 2, second
+
+    root = ET.parse(tmp).getroot()
+    assert [n.get("Name") for n in root.findall("PLAYLISTS/NODE/NODE")] == ["GIGS", "techno"]
+    assert ET.parse(tmp + ".bak").getroot().find("COLLECTION").get("Entries") == "1"
+    print(f"  convert: merged into an existing file, backup at {tmp}.bak")
+
+
+def test_convert_counts():
+    """convert() takes an already-filtered crate list — that's the seam the GUI uses."""
+    crates = [(["GIGS", "PROMISE"], [str(TRACK), "/nope/gone.mp3"])]
+    seen = []
+    counts = s2r.convert(crates, io.BytesIO(), progress=lambda d, n: seen.append((d, n)))
+    assert counts["tracks"] == 1 and counts["missing"] == 1, counts
+    assert counts["playlists"] == 1 and counts["unreadable"] == 0, counts
+    assert seen == [(0, 2), (1, 2)], seen
+    print(f"  convert: {counts['tracks']} track, {counts['missing']} missing, progress ok")
+
+
 def _all_crates():
     for f in sorted((SERATO / "Subcrates").glob("*.crate")):
         yield f.stem.split("%%"), s2r.crate_tracks(f)
@@ -120,7 +216,10 @@ def _all_crates():
 
 if __name__ == "__main__":
     for fn in (test_crate_parsing, test_crate_names, test_parse_selection,
-               test_known_track, test_wav_path, test_xml_is_valid):
+               test_known_track, test_wav_path, test_xml_is_valid,
+               test_location_round_trip, test_merge_leaves_other_runs_alone,
+               test_merge_updates_in_place, test_convert_merges_file,
+               test_convert_counts):
         print(fn.__name__)
         fn()
     print("ok")
