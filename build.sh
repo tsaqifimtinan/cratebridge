@@ -66,6 +66,20 @@ fi
 APP="Serato2rekordbox"
 rm -rf build dist dmg "$APP.dmg"
 
+# icon.icns from finallogo.png (1024x1024). sips and iconutil ship with macOS, so
+# there's nothing to install; setup.py falls back to py2app's icon if it's missing.
+if [ -f finallogo.png ]; then
+    rm -rf icon.iconset
+    mkdir icon.iconset
+    for s in 16 32 128 256 512; do
+        sips -z $s $s finallogo.png --out "icon.iconset/icon_${s}x${s}.png" >/dev/null
+        sips -z $((s * 2)) $((s * 2)) finallogo.png \
+            --out "icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns icon.iconset -o icon.icns
+    rm -rf icon.iconset
+fi
+
 .venv/bin/python setup.py py2app
 
 # ponytail: ask py2app what it built rather than assume — the bundle name comes

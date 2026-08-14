@@ -209,6 +209,34 @@ def test_convert_counts():
     print(f"  convert: {counts['tracks']} track, {counts['missing']} missing, progress ok")
 
 
+def test_settings(tmp="/tmp/s2r_settings_test.json"):
+    """Default vs custom folders, and a config file that can't stop a conversion."""
+    original, s2r.CONFIG = s2r.CONFIG, Path(tmp)
+    try:
+        s2r.CONFIG.unlink(missing_ok=True)
+        s = s2r.load_settings()
+        assert s["mode"] == "default", s
+        assert s2r.paths(s) == (s2r.DEFAULT_SERATO, s2r.DEFAULT_OUTPUT), s2r.paths(s)
+
+        custom = {"mode": "custom", "serato": "/vol/dj/_Serato_", "output": "/vol/dj/rb.xml"}
+        s2r.save_settings(custom)
+        assert s2r.load_settings() == custom, s2r.load_settings()
+        assert s2r.paths(custom) == (Path("/vol/dj/_Serato_"), Path("/vol/dj/rb.xml"))
+
+        # default mode ignores the stored paths but must not forget them
+        stored = dict(custom, mode="default")
+        s2r.save_settings(stored)
+        assert s2r.paths(s2r.load_settings()) == (s2r.DEFAULT_SERATO, s2r.DEFAULT_OUTPUT)
+        assert s2r.load_settings()["serato"] == "/vol/dj/_Serato_"
+
+        s2r.CONFIG.write_text("{not json at all")
+        assert s2r.load_settings()["mode"] == "default", "garbage config must fall back"
+        print("  settings: default/custom round-trip, corrupt file falls back")
+    finally:
+        s2r.CONFIG = original
+        Path(tmp).unlink(missing_ok=True)
+
+
 def _all_crates():
     for f in sorted((SERATO / "Subcrates").glob("*.crate")):
         yield f.stem.split("%%"), s2r.crate_tracks(f)
@@ -219,7 +247,7 @@ if __name__ == "__main__":
                test_known_track, test_wav_path, test_xml_is_valid,
                test_location_round_trip, test_merge_leaves_other_runs_alone,
                test_merge_updates_in_place, test_convert_merges_file,
-               test_convert_counts):
+               test_convert_counts, test_settings):
         print(fn.__name__)
         fn()
     print("ok")

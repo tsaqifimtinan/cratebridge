@@ -4,7 +4,7 @@ from pathlib import Path
 
 from setuptools import setup
 
-VERSION = "1.0.0"
+from serato2rekordbox import VERSION  # single source of truth, also shown in About
 
 # py2app generates Info.plist from this — there is no hand-written plist to keep in sync.
 PLIST = {

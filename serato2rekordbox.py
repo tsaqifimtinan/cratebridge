@@ -8,6 +8,7 @@ Stdlib only. See README notes in the repo plan for the verified byte layouts.
 
 import argparse
 import base64
+import json
 import os
 import re
 import shutil
@@ -16,6 +17,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, unquote
+
+VERSION = "1.0.0"  # shown in the About window and in the app bundle's Info.plist
 
 # ---------------------------------------------------------------- crate files
 
@@ -507,6 +510,45 @@ def build_xml(tracks, playlists):
     return ET.ElementTree(root)
 
 
+# ------------------------------------------------------------------- settings
+#
+# Two modes: "default" uses the constants below and ignores whatever paths are
+# stored; "custom" uses the stored ones. The custom paths are kept either way, so
+# toggling back to custom restores what the user picked rather than forgetting it.
+
+DEFAULT_SERATO = Path.home() / "Music/_Serato_"
+DEFAULT_OUTPUT = Path.home() / "Music/rekordbox.xml"
+CONFIG = Path.home() / ".config/serato2rekordbox.json"
+
+
+def load_settings():
+    """{mode, serato, output} from CONFIG, falling back to the defaults."""
+    s = {"mode": "default", "serato": str(DEFAULT_SERATO), "output": str(DEFAULT_OUTPUT)}
+    try:
+        stored = json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+        # ponytail: a missing or unreadable config just means defaults — never a
+        # reason to stop someone converting their library.
+        return s
+    if isinstance(stored, dict):
+        s.update({k: v for k, v in stored.items() if k in s and isinstance(v, str)})
+    if s["mode"] not in ("default", "custom"):
+        s["mode"] = "default"
+    return s
+
+
+def save_settings(s):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps(s, indent=1))
+
+
+def paths(s):
+    """(serato_dir, output_xml) for a settings dict, as Paths."""
+    if s["mode"] == "default":
+        return DEFAULT_SERATO, DEFAULT_OUTPUT
+    return Path(s["serato"]).expanduser(), Path(s["output"]).expanduser()
+
+
 # ------------------------------------------------------------------------ CLI
 
 
@@ -601,6 +643,9 @@ def convert(crates, out, progress=None):
     merged = bool(tracks or playlists)
     if merged:
         shutil.copy2(out, f"{out}.bak")
+    elif isinstance(out, (str, os.PathLike)):
+        # a custom output folder may not exist yet — writing would just traceback
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
     merge(tracks, playlists, new_tracks, crates)
     build_xml(tracks, playlists).write(out, encoding="UTF-8", xml_declaration=True)
 
@@ -617,21 +662,31 @@ def convert(crates, out, progress=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("serato_dir", nargs="?", default=str(Path.home() / "Music/_Serato_"))
-    ap.add_argument("-o", "--output", default="-", help="output XML (default: stdout)")
+    settings = load_settings()
+    serato_default, output_default = paths(settings)
+    ap.add_argument("serato_dir", nargs="?", help=f"Serato folder (default: {serato_default})")
+    ap.add_argument("-o", "--output", help=f"output XML, - for stdout (default: {output_default})")
     ap.add_argument("-a", "--all", action="store_true",
                     help="convert every crate without asking")
+    ap.add_argument("--save", action="store_true",
+                    help=f"remember these paths as your custom ones in {CONFIG}")
     args = ap.parse_args()
 
+    serato_dir = args.serato_dir or str(serato_default)
+    output = args.output or str(output_default)
+    if args.save:
+        save_settings({"mode": "custom", "serato": serato_dir,
+                       "output": settings["output"] if output == "-" else output})
+
     try:
-        crates = list_crates(args.serato_dir)
+        crates = list_crates(serato_dir)
     except FileNotFoundError as e:
         sys.exit(str(e))
     # ponytail: no tty means piped/scripted — convert everything rather than hang on input()
     if not args.all and sys.stdin.isatty():
         crates = pick_crates(crates)
 
-    out = sys.stdout.buffer if args.output == "-" else args.output
+    out = sys.stdout.buffer if output == "-" else output
     try:
         s = convert(crates, out)
     except ValueError as e:
@@ -640,9 +695,11 @@ def main():
           f"{s['playlists']} playlists, {s['missing']} missing, {s['unreadable']} unreadable",
           file=sys.stderr)
     if s["merged"]:
-        print(f"merged into {args.output} ({s['total_tracks']} tracks, "
+        print(f"merged into {output} ({s['total_tracks']} tracks, "
               f"{s['total_playlists']} playlists in total; previous version saved as "
-              f"{args.output}.bak)", file=sys.stderr)
+              f"{output}.bak)", file=sys.stderr)
+    elif output != "-":
+        print(f"written to {output}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -11,3 +11,6 @@ dist/
 dmg/
 *.dmg
 icon.iconset/
+# app icon: the source art and the .icns build.sh makes from it
+finallogo.png
+icon.icns

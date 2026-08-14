@@ -25,22 +25,44 @@ the same thing — that shortcut no longer works on macOS 15 Sequoia and later.)
 If you'd rather use the terminal: `xattr -dr com.apple.quarantine
 /Applications/Serato2rekordbox.app`
 
-Then: choose your Serato folder if it isn't in the usual place, tick the crates you want,
-click **Convert…**, and pick where to save the XML.
+Then: tick the crates you want and click **Convert**.
 
-Picking an XML you made earlier merges into it — the save dialog's "replace?" prompt is
-macOS being macOS; your previous crates aren't lost (see [below](#adding-to-an-xml-you-already-made)).
+The line above the crate list shows where it reads from and where the XML goes. To change
+either, open **File → Settings…** (⌘, works too) and pick one of the two options:
+
+- **Default locations** — reads `~/Music/_Serato_`, writes `~/Music/rekordbox.xml`. Nothing to
+  set up.
+- **Custom** — pick your own Serato folder and the folder the XML goes into (for a library on
+  an external drive, say).
+
+Your choice is remembered for next time. Converting again writes to the same file and merges
+into it, so nothing you converted earlier is lost (see
+[below](#adding-to-an-xml-you-already-made)).
 
 ## Usage (command line)
 
 Run it straight from the source — no install step:
 
 ```sh
-python3 serato2rekordbox.py -o rekordbox.xml
+python3 serato2rekordbox.py
 ```
 
-It reads `~/Music/_Serato_` by default; pass a different path as the first argument.
-With `-o -` (the default) the XML goes to stdout.
+It reads `~/Music/_Serato_` and writes `~/Music/rekordbox.xml` by default. Pass a different
+Serato folder as the first argument and a different output with `-o`; `-o -` sends the XML to
+stdout instead.
+
+### Folders
+
+Both paths are settings, shared with the app:
+
+```sh
+python3 serato2rekordbox.py /Volumes/DJ/_Serato_ -o /Volumes/DJ/rekordbox.xml --save
+python3 serato2rekordbox.py                       # uses them from now on
+```
+
+`--save` stores them in `~/.config/serato2rekordbox.json` as your custom folders. Delete that
+file (or switch the app back to **Default locations**) to go back to the defaults above — your
+custom paths are kept either way, so you can switch between the two.
 
 ### Choosing crates
 
@@ -92,6 +114,8 @@ The previous version is copied to `rekordbox.xml.bak` before each merge. To star
 instead, delete the file (or write to a new name). Output to stdout (`-o -`) has nothing to
 merge into and is always a fresh export.
 
+The app works the same way — it converts into the XML shown above the crate list every time.
+
 ### Importing into rekordbox
 
 Preferences → Advanced → Database → rekordbox XML → set the imported library file to your
@@ -142,6 +166,10 @@ That's the whole thing — it installs what's missing on the first run. If there
 python.org Python it shows you the installer link it found and asks before downloading it
 (the install itself needs your password); then it creates `.venv` and puts py2app in it.
 Delete `.venv` if you ever want it rebuilt from scratch.
+
+The app icon is built from `finallogo.png` (1024×1024) in the repo root, via `sips` and
+`iconutil`. That file and the `icon.icns` it produces are gitignored, so a fresh clone builds
+with py2app's default icon until you drop your own artwork in.
 
 It insists on the **python.org universal2** Python (3.12 or 3.13) rather than whatever
 `python3` you have: py2app can't bundle Apple's `/usr/bin/python3`, and its Tk 8.5 is the
