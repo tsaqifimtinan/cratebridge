@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Cratebridge</string>
+	<key>CFBundleDisplayName</key>
+	<string>Cratebridge</string>
+	<key>CFBundleExecutable</key>
+	<string>Cratebridge</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.renno.cratebridge</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<!-- build.sh overwrites both from VERSION in serato2rekordbox.py -->
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- Required for a SwiftUI app to get a real menu bar and activation policy. -->
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Renno</string>
+	<!-- Not sandboxed, but macOS still prompts when writing here — these strings
+	     are what the prompt shows the user. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To save the rekordbox XML where you choose.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To save the rekordbox XML where you choose.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To save the rekordbox XML where you choose.</string>
+</dict>
+</plist>

@@ -1,0 +1,275 @@
+import SwiftUI
+import AppKit
+
+struct ContentView: View {
+    @EnvironmentObject var model: Converter
+    @State private var dropTargeted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PathBar()
+            Divider()
+            crateList
+            Divider()
+            footer
+        }
+        .frame(minWidth: 620, minHeight: 440)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let folder = urls.first else { return false }
+            return accept(folder)
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.accentColor, lineWidth: 3)
+                    .padding(4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .alert("Conversion failed",
+               isPresented: .init(get: { model.failure != nil },
+                                  set: { if !$0 { model.failure = nil } }),
+               presenting: model.failure) { failure in
+            Button("OK", role: .cancel) {}
+            if let detail = failure.detail {
+                // The raw exception stays off the headline but within reach for a bug report.
+                Button("Copy Details") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(detail, forType: .string)
+                }
+            }
+        } message: { failure in
+            Text(failure.message)
+        }
+        .task { await model.reload() }
+    }
+
+    // MARK: - crate list
+
+    @ViewBuilder private var crateList: some View {
+        if model.crates.isEmpty {
+            ContentUnavailableBox(listing: model.phase == .listing)
+        } else {
+            VStack(spacing: 0) {
+                CrateListHeader(model: model)
+                Divider()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(model.crates.enumerated()), id: \.element.id) { index, crate in
+                            CrateRow(crate: crate, alternate: index % 2 == 1,
+                                     toggle: { model.toggle(crate.id) })
+                        }
+                    }
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+            }
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+            .padding(1)
+        }
+    }
+
+    // MARK: - footer
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let banner = model.banner { BannerView(banner: banner) }
+
+            switch model.phase {
+            case .reading(let done, let total) where total > 0:
+                ProgressView(value: Double(done), total: Double(total)) {
+                    Text("Reading tracks…")
+                } currentValueLabel: {
+                    Text("\(done) of \(total)").monospacedDigit()
+                }
+            case .reading, .listing:
+                ProgressView().progressViewStyle(.linear)
+            case .writing:
+                ProgressView { Text("Writing the rekordbox XML…") }
+                    .progressViewStyle(.linear)
+            case .idle:
+                EmptyView()
+            }
+
+            HStack {
+                Text("\(model.picked.count) of \(model.crates.count) crates · "
+                     + "\(model.entryCount) entries")
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                Spacer()
+                Button("Convert") { Task { await model.convert() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canConvert)
+            }
+        }
+        .padding(16)
+    }
+
+    // MARK: - drop
+
+    /// Accepts the `_Serato_` folder itself, or a music folder that contains one.
+    private func accept(_ folder: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir),
+              isDir.boolValue else { return false }
+
+        let candidate = folder.lastPathComponent == "_Serato_"
+            ? folder : folder.appendingPathComponent("_Serato_")
+        guard FileManager.default.fileExists(atPath:
+                candidate.appendingPathComponent("Subcrates").path) else {
+            model.banner = .warning("“\(folder.lastPathComponent)” isn’t a Serato library. "
+                                  + "Drop the folder named “_Serato_”, or the music folder holding it.")
+            return false
+        }
+        Task { await model.setSerato(candidate.path) }
+        return true
+    }
+}
+
+// MARK: - pieces
+
+private struct PathBar: View {
+    @EnvironmentObject var model: Converter
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "music.note.list").foregroundStyle(.secondary)
+            Text(model.prefs.paths.serato.tildeAbbreviated)
+            Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
+            Text(model.prefs.paths.output.tildeAbbreviated)
+            Spacer()
+            Button("Change…") { Panels.openSettings() }
+                .controlSize(.small)
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .truncationMode(.head)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+}
+
+private struct CrateListHeader: View {
+    @ObservedObject var model: Converter
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Toggle("", isOn: Binding(
+                get: { !model.crates.isEmpty && model.picked.count == model.crates.count },
+                set: { model.setAll($0) }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("Select All")
+            .frame(width: 20)
+            Text("Crate")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Tracks")
+                .frame(width: 60, alignment: .trailing)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+}
+
+private struct CrateRow: View {
+    let crate: Crate
+    let alternate: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Toggle("", isOn: Binding(get: { crate.isOn }, set: { _ in toggle() }))
+                .labelsHidden()
+                .accessibilityLabel(crate.name)
+                .frame(width: 20)
+            Text(crate.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(crate.tracks, format: .number)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 60, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(alternate ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+    }
+}
+
+private struct BannerView: View {
+    let banner: Banner
+
+    var body: some View {
+        let (icon, tint, text): (String, Color, String) = switch banner {
+        case .success(let t): ("checkmark.circle.fill", .green, t)
+        case .warning(let t): ("exclamationmark.triangle.fill", .orange, t)
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+private struct ContentUnavailableBox: View {
+    let listing: Bool
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if listing {
+                ProgressView()
+            } else {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
+                Text("No crates to show").font(.headline)
+                Text("Drop your “_Serato_” folder here, or choose one with ⌘O.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+}
+
+// MARK: - panels
+
+enum Panels {
+    /// SettingsLink is macOS 14+, and AppKit renamed the action in the same release.
+    static func openSettings() {
+        let selector = if #available(macOS 14, *) { Selector(("showSettingsWindow:")) }
+                       else { Selector(("showPreferencesWindow:")) }
+        NSApp.sendAction(selector, to: nil, from: nil)
+    }
+
+    /// NSOpenPanel directly rather than .fileImporter — the app is unsandboxed, so
+    /// there is nothing a security-scoped bookmark would buy us here.
+    static func chooseFolder(title: String, start: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.message = title
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: start)
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    static func chooseOutput(start: String) -> String? {
+        let panel = NSSavePanel()
+        panel.message = "Where should the rekordbox XML go?"
+        panel.nameFieldStringValue = (start as NSString).lastPathComponent
+        panel.directoryURL = URL(fileURLWithPath: (start as NSString).deletingLastPathComponent)
+        panel.allowedContentTypes = [.xml]
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+}

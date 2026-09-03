@@ -1,16 +1,27 @@
+# OS / editor cruft
+.DS_Store
+.vscode/
+.claude/
+
 # Generated output — regenerate with: python3 serato2rekordbox.py -o rekordbox.xml
 rekordbox.xml
 *.bak
 
 __pycache__/
-
-# py2app build products
 .venv/
+
+# build products
+# SwiftPM
+.build/
+Cratebridge.app/
+# PyInstaller + the generated iconset
+pybuild/
+icon.iconset/
+# py2app (old tkinter app)
 build/
 dist/
 dmg/
 *.dmg
-icon.iconset/
 # app icon: the source art and the .icns build.sh makes from it
 finallogo.png
 icon.icns

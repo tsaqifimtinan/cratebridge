@@ -1,14 +1,16 @@
-# serato2rekordbox
+# Cratebridge
 
 Converts a Serato library into a rekordbox-importable XML — crates become playlists, and
 hot cues, beatgrids and tags come along.
 
-Python 3 stdlib only. No dependencies.
+**Cratebridge** is the native macOS app (SwiftUI). The same conversion runs from the command
+line as `serato2rekordbox.py` — Python 3 stdlib only, no dependencies. The app bundles its own
+Python, so nothing needs installing to use it.
 
 ## Install (Mac app)
 
-Download the `.dmg` from [Releases](../../releases), open it, and drag the app to
-Applications.
+Download `Cratebridge.dmg` from [Releases](../../releases), open it, and drag the app to
+Applications. macOS 13 or later.
 
 The first launch will be blocked — macOS says it "can't verify the developer" because the
 app isn't notarized (that costs $99/year; this is free and the source is right here). To
@@ -16,19 +18,28 @@ allow it:
 
 1. Try to open the app once, and dismiss the warning.
 2. Open **System Settings → Privacy & Security**, scroll down to the message about
-   Serato2rekordbox, and click **Open Anyway**.
+   Cratebridge, and click **Open Anyway**.
 3. Launch it again.
 
 You only do this once. (On older macOS, right-clicking the app and choosing **Open** does
 the same thing — that shortcut no longer works on macOS 15 Sequoia and later.)
 
 If you'd rather use the terminal: `xattr -dr com.apple.quarantine
-/Applications/Serato2rekordbox.app`
+/Applications/Cratebridge.app`
 
-Then: tick the crates you want and click **Convert**.
+Then: drag your `_Serato_` folder onto the window (or press ⌘O), tick the crates you want,
+and click **Convert**.
+
+| | |
+|---|---|
+| ⌘O | Open Serato Folder… |
+| ⌘E | Export XML… — pick where the XML goes |
+| ⌘R | Reload crates |
+| ⌘A / ⇧⌘A | Select / deselect every crate |
+| ⌘, | Settings |
 
 The line above the crate list shows where it reads from and where the XML goes. To change
-either, open **File → Settings…** (⌘, works too) and pick one of the two options:
+either, open **Settings** (⌘,) and pick one of the two options:
 
 - **Default locations** — reads `~/Music/_Serato_`, writes `~/Music/rekordbox.xml`. Nothing to
   set up.
@@ -151,12 +162,26 @@ Checks the binary parsers against known-good values read by hand out of the raw 
 byte-offset regression fails loudly. Some checks run against the real library in
 `~/Music/_Serato_`.
 
-## Building the Mac app
+## How the app is put together
 
-The GUI is [app.py](app.py) — plain tkinter, importing
-[serato2rekordbox.py](serato2rekordbox.py). Run it from source with `python3 app.py`.
+The UI is SwiftUI in [Sources/Cratebridge](Sources/Cratebridge); the conversion is the
+unchanged Python, bundled by PyInstaller and run as a subprocess. They talk over
+[bridge.py](bridge.py), which prints one JSON object per line:
 
-To bundle it:
+```sh
+python3 bridge.py list ~/Music/_Serato_
+python3 bridge.py convert ~/Music/_Serato_ out.xml 0,2,5
+```
+
+`convert` streams `{"progress": {...}}` lines while it reads, then a final result. Failures
+are `{"ok": false, "error": ..., "detail": ...}` — `error` is a sentence for the user,
+`detail` is the raw exception, which the app keeps behind **Copy Details** in the alert
+rather than showing a traceback.
+
+Nothing in [serato2rekordbox.py](serato2rekordbox.py) changed for the app; the parsers,
+merge and CLI are exactly as the tests cover them.
+
+### Building it
 
 ```sh
 ./build.sh
@@ -164,27 +189,39 @@ To bundle it:
 
 That's the whole thing — it installs what's missing on the first run. If there's no
 python.org Python it shows you the installer link it found and asks before downloading it
-(the install itself needs your password); then it creates `.venv` and puts py2app in it.
-Delete `.venv` if you ever want it rebuilt from scratch.
+(the install itself needs your password); then it creates `.venv` and puts PyInstaller in
+it. Delete `.venv` if you ever want it rebuilt from scratch.
+
+Swift comes from the **Command Line Tools** — full Xcode is not required. Building with only
+the CLT means the app is built for the machine that built it; install Xcode and `build.sh`
+detects it and produces a universal2 binary instead. `Package.swift` opens directly in Xcode
+as a project if you'd rather work there.
 
 The app icon is built from `finallogo.png` (1024×1024) in the repo root, via `sips` and
-`iconutil`. That file and the `icon.icns` it produces are gitignored, so a fresh clone builds
-with py2app's default icon until you drop your own artwork in.
+`iconutil`. That file is gitignored, so a fresh clone builds without an icon until you drop
+your own artwork in.
 
-It insists on the **python.org universal2** Python (3.12 or 3.13) rather than whatever
-`python3` you have: py2app can't bundle Apple's `/usr/bin/python3`, and its Tk 8.5 is the
-buggy legacy build. Homebrew's is no good either — arm64-only, so the app wouldn't run on
-Intel Macs.
+PyInstaller needs the **python.org universal2** Python (3.12 or 3.13) rather than whatever
+`python3` you have — it can't bundle Apple's `/usr/bin/python3`, and Homebrew's is arm64-only.
 
-That produces `Serato2rekordbox.dmg`, ad-hoc signed (required for the app to launch at all
-on Apple Silicon) with a drag-to-Applications shortcut. Attach it to a GitHub Release.
+That produces `Cratebridge.app` (~21 MB) and `Cratebridge.dmg`, ad-hoc signed (required for
+the app to launch at all on Apple Silicon) with a drag-to-Applications shortcut. Attach it to
+a GitHub Release.
 
-If a built app won't start, run the binary directly — a double-clicked app swallows
-tracebacks:
+If a built app won't start, run the binary directly — a double-clicked app swallows output:
 
 ```sh
-./dist/Serato2rekordbox.app/Contents/MacOS/Serato2rekordbox
+./Cratebridge.app/Contents/MacOS/Cratebridge
 ```
 
-`lipo -archs dist/Serato2rekordbox.app/Contents/MacOS/Serato2rekordbox` should print
-`x86_64 arm64`. If it says only `arm64`, the wrong Python built it.
+And the bundled converter can be run on its own, which is the fastest way to tell a UI bug
+from a conversion bug:
+
+```sh
+./Cratebridge.app/Contents/Resources/s2r/s2r list ~/Music/_Serato_
+```
+
+### The old Tkinter app
+
+[app.py](app.py) and [setup.py](setup.py) are the previous tkinter/py2app version, kept for
+now. `python3 app.py` still runs it. Delete both once you're happy with Cratebridge.

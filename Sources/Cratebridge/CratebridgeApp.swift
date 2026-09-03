@@ -1,0 +1,139 @@
+import SwiftUI
+import AppKit
+
+let helpURL = URL(string: "https://github.com/tsaqifimtinan/djconversionprogram")!
+
+let links = [("GitHub", "https://github.com/tsaqifimtinan/djconversionprogram"),
+             ("Instagram", "https://instagram.com/r.enno__"),
+             ("SoundCloud", "https://soundcloud.com/rennomusic")]
+
+@main
+struct CratebridgeApp: App {
+    @StateObject private var model = Converter()
+
+    var body: some Scene {
+        WindowGroup("Cratebridge") {
+            ContentView().environmentObject(model)
+        }
+        .commands { menus }
+
+        // Gives the app menu its Settings… ⌘, item for free.
+        Settings {
+            SettingsView().environmentObject(model)
+        }
+    }
+
+    @CommandsBuilder private var menus: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Cratebridge") { showAbout() }
+        }
+        // Single-window app — "New Window" would only confuse.
+        CommandGroup(replacing: .newItem) {}
+
+        CommandGroup(after: .newItem) {
+            Button("Open Serato Folder…") {
+                if let path = Panels.chooseFolder(title: "Choose your “_Serato_” folder",
+                                                  start: model.prefs.paths.serato) {
+                    Task { await model.setSerato(path) }
+                }
+            }
+            .keyboardShortcut("o")
+
+            Button("Export XML…") {
+                if let path = Panels.chooseOutput(start: model.prefs.paths.output) {
+                    model.setOutput(path)
+                }
+            }
+            .keyboardShortcut("e")
+
+            Divider()
+
+            Button("Reload Crates") { Task { await model.reload() } }
+                .keyboardShortcut("r")
+                .disabled(model.phase.busy)
+        }
+
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Select All Crates") { model.setAll(true) }
+                .keyboardShortcut("a")
+                .disabled(model.crates.isEmpty)
+            Button("Deselect All Crates") { model.setAll(false) }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(model.crates.isEmpty)
+        }
+
+        CommandGroup(replacing: .help) {
+            Button("Cratebridge Help") { NSWorkspace.shared.open(helpURL) }
+        }
+    }
+
+    /// The standard AppKit panel — it picks up the name, version and icon straight
+    /// from the bundle, so there is no second place to rebrand.
+    private func showAbout() {
+        let credits = NSMutableAttributedString(
+            string: "Crates, hot cues and beatgrids, converted for rekordbox.\nby Renno\n\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 11),
+                         .foregroundColor: NSColor.secondaryLabelColor])
+        for (i, (name, url)) in links.enumerated() {
+            if i > 0 { credits.append(NSAttributedString(string: "   ")) }
+            credits.append(NSAttributedString(string: name, attributes: [
+                .link: url, .font: NSFont.systemFont(ofSize: 11)]))
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: Converter
+
+    private var custom: Bool { model.prefs.mode == "custom" }
+
+    var body: some View {
+        Form {
+            Picker("Folders:", selection: Binding(get: { model.prefs.mode },
+                                                  set: { m in Task { await model.setMode(m) } })) {
+                Text("Default locations").tag("default")
+                Text("Custom").tag("custom")
+            }
+            .pickerStyle(.radioGroup)
+
+            LabeledContent("Serato folder:") {
+                pathRow(model.prefs.paths.serato) {
+                    if let p = Panels.chooseFolder(title: "Choose your “_Serato_” folder",
+                                                  start: model.prefs.paths.serato) {
+                        Task { await model.setSerato(p) }
+                    }
+                }
+            }
+
+            LabeledContent("rekordbox XML:") {
+                pathRow(model.prefs.paths.output) {
+                    if let p = Panels.chooseOutput(start: model.prefs.paths.output) {
+                        model.setOutput(p)
+                    }
+                }
+            }
+
+            Text("Default locations read ~/Music/_Serato_ and write ~/Music/rekordbox.xml. "
+               + "Converting again merges into the same file, keeping a .bak of the previous one.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+    }
+
+    private func pathRow(_ path: String, choose: @escaping () -> Void) -> some View {
+        HStack {
+            Text(path.tildeAbbreviated)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .foregroundStyle(custom ? .primary : .secondary)
+            Spacer()
+            Button("Choose…", action: choose).disabled(!custom)
+        }
+    }
+}

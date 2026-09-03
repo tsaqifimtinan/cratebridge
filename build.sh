@@ -1,10 +1,17 @@
 #!/bin/sh
-# Build Serato2rekordbox.app and a drag-to-Applications DMG.
+# Build Cratebridge.app and a drag-to-Applications DMG.
 #
-# Installs everything it needs: the python.org universal2 Python (not
-# /usr/bin/python3, which py2app refuses to bundle, and not Homebrew's, which is
-# arm64-only), a .venv, and py2app.
+# The UI is SwiftUI (Sources/Cratebridge); the conversion is the unchanged Python
+# in serato2rekordbox.py, bundled by PyInstaller so nobody needs Python installed.
+# SwiftPM only produces the binary — the .app around it is assembled below.
+#
+# Installs what it needs: the python.org universal2 Python (not /usr/bin/python3,
+# which PyInstaller refuses to bundle, and not Homebrew's, which is arm64-only),
+# a .venv, and PyInstaller. Swift comes from the Command Line Tools; full Xcode is
+# not required.
 set -e
+
+APP="Cratebridge"
 
 # Only python.org installs live under /Library/Frameworks, so there's no risk of
 # picking up the system or Homebrew one here. Newest wins.
@@ -15,7 +22,7 @@ find_python() {
 
 install_python() {
     # Scraped rather than pinned: a hardcoded patch version turns into a 404 within
-    # months. Limited to 3.12/3.13 — py2app and Tk lag behind the newest release.
+    # months. Limited to 3.12/3.13 — PyInstaller lags behind the newest release.
     url=$(curl -fsSL --max-time 30 https://www.python.org/downloads/macos/ |
         grep -oE 'https://www\.python\.org/ftp/python/3\.1[23]\.[0-9]+/python-3\.1[23]\.[0-9]+-macos11\.pkg' |
         head -1)
@@ -61,41 +68,79 @@ if [ ! -x .venv/bin/python ]; then
     echo "setting up .venv with $PY"
     "$PY" -m venv .venv
 fi
-.venv/bin/python -c 'import py2app' 2>/dev/null || .venv/bin/pip install py2app
+.venv/bin/python -c 'import PyInstaller' 2>/dev/null || .venv/bin/pip install pyinstaller
 
-APP="Serato2rekordbox"
-rm -rf build dist dmg "$APP.dmg"
+rm -rf pybuild "$APP.app" "$APP.dmg" dmg
 
-# icon.icns from finallogo.png (1024x1024). sips and iconutil ship with macOS, so
-# there's nothing to install; setup.py falls back to py2app's icon if it's missing.
-if [ -f finallogo.png ]; then
-    rm -rf icon.iconset
-    mkdir icon.iconset
-    for s in 16 32 128 256 512; do
-        sips -z $s $s finallogo.png --out "icon.iconset/icon_${s}x${s}.png" >/dev/null
-        sips -z $((s * 2)) $((s * 2)) finallogo.png \
-            --out "icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-    done
-    iconutil -c icns icon.iconset -o icon.icns
-    rm -rf icon.iconset
+# A universal2 build needs xcbuild, which only ships with full Xcode — the Command
+# Line Tools alone can only build for the machine doing the building. Detected
+# rather than assumed so the same script works either way.
+if [ -x /Library/Developer/SharedFrameworks/XCBuild.framework/Versions/A/Support/xcbuild ]; then
+    ARCHS="--arch arm64 --arch x86_64"
+    PYARCH="--target-arch universal2"
+else
+    ARCHS=""
+    PYARCH=""
+    echo "note: full Xcode not found — building for $(uname -m) only, not universal2" >&2
 fi
 
-.venv/bin/python setup.py py2app
+# ---------------------------------------------------------------- Python helper
+# --onedir, not --onefile: onefile unpacks itself to a temp dir on every launch,
+# which costs about a second per conversion and signs badly inside a bundle.
+echo "==> bundling the converter"
+.venv/bin/pyinstaller --noconfirm --clean --onedir --console --name s2r $PYARCH \
+    --distpath pybuild/dist --workpath pybuild/build --specpath pybuild \
+    bridge.py
 
-# ponytail: ask py2app what it built rather than assume — the bundle name comes
-# from CFBundleName, and guessing it wrong fails three commands down.
-BUNDLE=$(ls -d dist/*.app | head -1)
+# ------------------------------------------------------------------------ icon
+# sips and iconutil ship with macOS, so there's nothing to install.
+if [ -f finallogo.png ]; then
+    echo "==> generating the icon"
+    rm -rf pybuild/icon.iconset
+    mkdir -p pybuild/icon.iconset
+    for s in 16 32 128 256 512; do
+        sips -z $s $s finallogo.png \
+            --out "pybuild/icon.iconset/icon_${s}x${s}.png" >/dev/null
+        sips -z $((s * 2)) $((s * 2)) finallogo.png \
+            --out "pybuild/icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns pybuild/icon.iconset -o pybuild/AppIcon.icns
+else
+    echo "no finallogo.png — building without an icon" >&2
+fi
+
+# -------------------------------------------------------------------- Swift app
+echo "==> building the app"
+swift build -c release $ARCHS
+# ponytail: ask SwiftPM where it put the binary rather than guess — the path
+# differs between single-arch and universal builds.
+BIN=$(swift build -c release $ARCHS --show-bin-path)/$APP
+
+# ---------------------------------------------------------------- assemble .app
+echo "==> assembling $APP.app"
+CONTENTS="$APP.app/Contents"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+cp "$BIN" "$CONTENTS/MacOS/$APP"
+cp Resources/Info.plist "$CONTENTS/Info.plist"
+[ -f pybuild/AppIcon.icns ] && cp pybuild/AppIcon.icns "$CONTENTS/Resources/AppIcon.icns"
+cp -R pybuild/dist/s2r "$CONTENTS/Resources/s2r"
+
+# One version number for the app and the CLI both — VERSION in the Python source.
+VERSION=$(sed -n 's/^VERSION = "\(.*\)".*/\1/p' serato2rekordbox.py)
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$CONTENTS/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$CONTENTS/Info.plist"
 
 # Not optional on Apple Silicon: the kernel kills an unsigned arm64 binary.
 # Ad-hoc (-s -) costs nothing and satisfies that; it is not notarization.
-codesign --force --deep --sign - "$BUNDLE"
-codesign --verify --verbose "$BUNDLE"
+codesign --force --deep --sign - "$APP.app"
+codesign --verify --verbose "$APP.app"
 
+# ------------------------------------------------------------------------- dmg
 mkdir dmg
-cp -R "$BUNDLE" dmg/
+cp -R "$APP.app" dmg/
 ln -s /Applications dmg/Applications
 hdiutil create -volname "$APP" -srcfolder dmg -ov -format UDZO "$APP.dmg"
 
 echo
-echo "built $APP.dmg from $BUNDLE"
-lipo -archs "$BUNDLE/Contents/MacOS/"* 2>/dev/null | head -1 || true
+echo "built $APP.app ($(du -sh "$APP.app" | cut -f1)) and $APP.dmg — version $VERSION"
+lipo -archs "$CONTENTS/MacOS/$APP"

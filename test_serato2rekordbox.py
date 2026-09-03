@@ -237,6 +237,43 @@ def test_settings(tmp="/tmp/s2r_settings_test.json"):
         Path(tmp).unlink(missing_ok=True)
 
 
+def test_bridge():
+    """The app talks to the converter only through bridge.py's NDJSON — a broken
+    line format or a swallowed error surfaces here, not in a Swift stack trace."""
+    import json
+    import subprocess
+    import tempfile
+
+    def run(*args):
+        p = subprocess.run(["python3", "bridge.py", *args], capture_output=True, text=True)
+        lines = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
+        return p.returncode, lines
+
+    code, lines = run("list", str(SERATO))
+    assert code == 0 and lines[-1]["ok"], "list must succeed against the real library"
+    crates = lines[-1]["crates"]
+    assert crates and all({"parts", "tracks"} <= c.keys() for c in crates)
+
+    # A readable sentence, and the raw exception kept apart from it.
+    code, lines = run("list", "/nope/not/here")
+    assert code == 1 and lines[-1]["ok"] is False
+    assert "Traceback" not in lines[-1]["error"], "users must never see a traceback"
+    assert lines[-1]["detail"], "the raw exception still has to be available"
+
+    with tempfile.TemporaryDirectory() as d:
+        out = f"{d}/out.xml"
+        code, lines = run("convert", str(SERATO), out, "0")
+        assert code == 0 and lines[-1]["ok"], lines[-1]
+        assert any("progress" in ln for ln in lines), "progress must stream, not just totals"
+        assert lines[-1]["counts"]["playlists"] == 1
+        assert Path(out).exists()
+
+    code, lines = run("convert", str(SERATO), "/tmp/x.xml", "99999")
+    assert code == 1 and "Reload" in lines[-1]["error"], "stale index needs a recoverable message"
+
+    print(f"  bridge: {len(crates)} crates listed, progress streamed, errors readable")
+
+
 def _all_crates():
     for f in sorted((SERATO / "Subcrates").glob("*.crate")):
         yield f.stem.split("%%"), s2r.crate_tracks(f)
@@ -247,7 +284,7 @@ if __name__ == "__main__":
                test_known_track, test_wav_path, test_xml_is_valid,
                test_location_round_trip, test_merge_leaves_other_runs_alone,
                test_merge_updates_in_place, test_convert_merges_file,
-               test_convert_counts, test_settings):
+               test_convert_counts, test_settings, test_bridge):
         print(fn.__name__)
         fn()
     print("ok")
