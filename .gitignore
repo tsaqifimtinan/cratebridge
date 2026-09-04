@@ -22,6 +22,7 @@ build/
 dist/
 dmg/
 *.dmg
-# app icon: the source art and the .icns build.sh makes from it
-finallogo.png
+# app icon: finallogo.png is the source art build.sh needs to make a matching
+# icon, so it's tracked. icon.icns below is just a stray generated .icns, not
+# a build input.
 icon.icns
