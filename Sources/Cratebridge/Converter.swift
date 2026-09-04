@@ -54,6 +54,14 @@ final class Converter: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var banner: Banner?
     @Published var failure: Failure?
+    @Published var query = ""
+    @Published var focusSearchToken = 0
+
+    /// Search narrows what is drawn, never `crates` itself — `convert()` sends the
+    /// helper the ids of everything picked, filtered in or out.
+    var visible: [Crate] {
+        query.isEmpty ? crates : crates.filter { $0.name.localizedStandardContains(query) }
+    }
 
     var picked: [Crate] { crates.filter(\.isOn) }
     var entryCount: Int { picked.reduce(0) { $0 + $1.tracks } }
@@ -124,6 +132,7 @@ final class Converter: ObservableObject {
     func reload() async {
         phase = .listing
         banner = nil
+        query = ""      // a stale filter over a fresh library reads as "it only found 3 crates"
         defer { phase = .idle }
         do {
             let reply = try await run(["list", prefs.paths.serato], onProgress: { _, _ in })
@@ -182,8 +191,11 @@ final class Converter: ObservableObject {
         crates[i].isOn.toggle()
     }
 
+    /// Scoped to the search results: selecting all while filtered shouldn't quietly
+    /// tick crates the user can't see.
     func setAll(_ on: Bool) {
-        for i in crates.indices { crates[i].isOn = on }
+        let ids = Set(visible.map(\.id))
+        for i in crates.indices where ids.contains(crates[i].id) { crates[i].isOn = on }
     }
 
     /// Switching to a hand-picked folder implies custom mode — otherwise `paths`

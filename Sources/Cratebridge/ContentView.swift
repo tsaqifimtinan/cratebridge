@@ -4,6 +4,7 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject var model: Converter
     @State private var dropTargeted = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,26 +43,33 @@ struct ContentView: View {
             Text(failure.message)
         }
         .task { await model.reload() }
+        .onChange(of: model.focusSearchToken) { _ in searchFocused = true }
     }
 
     // MARK: - crate list
 
     @ViewBuilder private var crateList: some View {
         if model.crates.isEmpty {
-            ContentUnavailableBox(listing: model.phase == .listing)
+            ContentUnavailableBox(listing: model.phase == .listing, query: "")
         } else {
             VStack(spacing: 0) {
+                SearchField(query: $model.query, focused: $searchFocused)
+                Divider()
                 CrateListHeader(model: model)
                 Divider()
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(model.crates.enumerated()), id: \.element.id) { index, crate in
-                            CrateRow(crate: crate, alternate: index % 2 == 1,
-                                     toggle: { model.toggle(crate.id) })
+                if model.visible.isEmpty {
+                    ContentUnavailableBox(listing: false, query: model.query)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(model.visible.enumerated()), id: \.element.id) { index, crate in
+                                CrateRow(crate: crate, alternate: index % 2 == 1,
+                                         toggle: { model.toggle(crate.id) })
+                            }
                         }
                     }
+                    .background(Color(nsColor: .textBackgroundColor))
                 }
-                .background(Color(nsColor: .textBackgroundColor))
             }
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
             .padding(1)
@@ -149,13 +157,40 @@ private struct PathBar: View {
     }
 }
 
+private struct SearchField: View {
+    @Binding var query: String
+    @FocusState.Binding var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Filter crates", text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit { focused = false }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+}
+
 private struct CrateListHeader: View {
     @ObservedObject var model: Converter
 
     var body: some View {
         HStack(spacing: 0) {
             Toggle("", isOn: Binding(
-                get: { !model.crates.isEmpty && model.picked.count == model.crates.count },
+                get: { !model.visible.isEmpty && model.visible.allSatisfy(\.isOn) },
                 set: { model.setAll($0) }
             ))
             .labelsHidden()
@@ -222,11 +257,17 @@ private struct BannerView: View {
 
 private struct ContentUnavailableBox: View {
     let listing: Bool
+    let query: String
 
     var body: some View {
         VStack(spacing: 10) {
             if listing {
                 ProgressView()
+            } else if !query.isEmpty {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
+                Text("No crates match “\(query)”").font(.headline)
             } else {
                 Image(systemName: "shippingbox")
                     .font(.system(size: 34))

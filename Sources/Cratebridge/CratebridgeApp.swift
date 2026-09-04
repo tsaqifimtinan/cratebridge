@@ -61,6 +61,10 @@ struct CratebridgeApp: App {
             Button("Deselect All Crates") { model.setAll(false) }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(model.crates.isEmpty)
+            Divider()
+            Button("Find Crate…") { model.focusSearchToken += 1 }
+                .keyboardShortcut("f")
+                .disabled(model.crates.isEmpty)
         }
 
         CommandGroup(replacing: .help) {
