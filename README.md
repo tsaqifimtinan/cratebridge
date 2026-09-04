@@ -36,7 +36,11 @@ and click **Convert**.
 | ⌘E | Export XML… — pick where the XML goes |
 | ⌘R | Reload crates |
 | ⌘A / ⇧⌘A | Select / deselect every crate |
+| ⌘F | Find Crate… — jump to the filter field |
 | ⌘, | Settings |
+
+Type in the filter field to narrow the list by crate name; ⌘A / ⇧⌘A only touch what's
+currently visible, so a filtered Select All won't quietly tick crates you've filtered out.
 
 The line above the crate list shows where it reads from and where the XML goes. To change
 either, open **Settings** (⌘,) and pick one of the two options:
@@ -220,8 +224,3 @@ from a conversion bug:
 ```sh
 ./Cratebridge.app/Contents/Resources/s2r/s2r list ~/Music/_Serato_
 ```
-
-### The old Tkinter app
-
-[app.py](app.py) and [setup.py](setup.py) are the previous tkinter/py2app version, kept for
-now. `python3 app.py` still runs it. Delete both once you're happy with Cratebridge.
