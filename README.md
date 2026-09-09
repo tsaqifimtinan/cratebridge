@@ -1,7 +1,7 @@
 # Cratebridge
 
-Converts a Serato library into a rekordbox-importable XML — crates become playlists, and
-hot cues, beatgrids and tags come along.
+Converts a DJ library between Serato and rekordbox, in either direction — crates become
+playlists, and hot cues, saved loops, beatgrids and tags come along.
 
 **Cratebridge** is the native macOS app (SwiftUI). The same conversion runs from the command
 line as `serato2rekordbox.py` — Python 3 stdlib only, no dependencies. The app bundles its own
@@ -65,6 +65,19 @@ python3 serato2rekordbox.py
 It reads `~/Music/_Serato_` and writes `~/Music/rekordbox.xml` by default. Pass a different
 Serato folder as the first argument and a different output with `-o`; `-o -` sends the XML to
 stdout instead.
+
+### The other direction
+
+`--to-serato` reverses it: the XML becomes the input and the Serato folder the output.
+
+```sh
+python3 serato2rekordbox.py --to-serato -n     # report what it would do, write nothing
+python3 serato2rekordbox.py --to-serato        # asks before touching your audio files
+```
+
+It always dry-runs first and prints the summary, then asks for confirmation, because this
+direction rewrites the audio files (see [rekordbox → Serato](#rekordbox--serato)). `-n`
+stops after the summary; `-a` takes every playlist without prompting.
 
 ### Folders
 
@@ -143,18 +156,51 @@ collection.
 |---|---|
 | Crates and their `%%` folder nesting | Playlist folders and playlists |
 | Hot cues (position, colour, name) | `POSITION_MARK` — one hot cue plus one memory cue each |
+| Saved loops | `POSITION_MARK` `Type="4"` with an `End` |
 | Beatgrid markers | `TEMPO` (`AverageBpm` from the first marker) |
 | ID3 title / artist / album / genre / key | Track fields |
 
-Tracks are referenced in place by absolute path — nothing is copied or modified. The
-conversion is read-only against your Serato library.
+Both directions read and write the same table. Colour is passed through as raw RGB rather
+than mapped between palettes, since both apps store it that way.
+
+### Serato → rekordbox
+
+Tracks are referenced in place by absolute path — nothing is copied or modified. This
+direction is read-only against your library; only the XML is written.
+
+### rekordbox → Serato
+
+This one **writes into your audio files**, because that is where Serato keeps cues and
+beatgrids. Before anything is written it runs a pre-flight — the same conversion with the
+writes turned off — and shows you the counts to confirm. Then, per file:
+
+- a `.bak` copy is made beside the original first (never overwritten, so a second run
+  can't clobber the pristine copy);
+- only the `Serato Markers2`, `Serato BeatGrid`, `Serato Autotags`, `TBPM` and `TKEY` tags
+  are replaced. Every other tag — artwork, comments, an existing `Serato Overview` — is
+  carried through untouched;
+- one `.crate` file per playlist goes into `_Serato_/Subcrates`, backing up any crate of
+  the same name.
+
+Serato's `database V2` is deliberately left alone: Serato rebuilds it by scanning the
+tracks the crates point at, and a bad write there would damage the whole library rather
+than just the import.
 
 ## Limitations
 
-- Reads MP3, WAV and AIFF cue/beatgrid data. M4A/MP4 files land in the collection without
-  duration or BPM; rekordbox fills those in when it analyses them.
+- Reads and writes MP3, WAV and AIFF cue/beatgrid data. M4A/MP4 files land in the
+  collection without duration or BPM; rekordbox fills those in when it analyses them.
+  Going the other way they are counted as skipped, since there is no ID3 tag to write.
 - Tracks listed in a crate but missing from disk are skipped and counted in the summary.
-- Serato's loops, flips and track colours are not converted.
+- Serato gives saved loops their own eight slots; rekordbox shares one set of eight with
+  hot cues. Converting to Serato moves loops into free slots where it can, and reports
+  anything it had to drop rather than losing it quietly.
+- Beatgrids store whole beat counts between markers, so a grid whose markers are not a
+  whole number of beats apart is rounded on the way into Serato.
+- Serato's flips and track colours are not converted.
+- Verified against Serato DJ Pro 3.x crates/tags and rekordbox 6 XML exports. Both formats
+  are community-documented rather than official, so a much newer version of either app may
+  write something these parsers haven't seen.
 
 ## Tests
 
@@ -175,6 +221,10 @@ unchanged Python, bundled by PyInstaller and run as a subprocess. They talk over
 ```sh
 python3 bridge.py list ~/Music/_Serato_
 python3 bridge.py convert ~/Music/_Serato_ out.xml 0,2,5
+
+python3 bridge.py rblist rekordbox.xml
+python3 bridge.py rbpreflight rekordbox.xml ~/Music/_Serato_ 0,2,5   # writes nothing
+python3 bridge.py rbconvert rekordbox.xml ~/Music/_Serato_ 0,2,5
 ```
 
 `convert` streams `{"progress": {...}}` lines while it reads, then a final result. Failures

@@ -7,10 +7,14 @@ struct Crate: Identifiable, Equatable {
     var isOn: Bool
 }
 
+/// Both directions report through this; the fields the other one doesn't set stay nil.
 struct Counts: Decodable {
     let tracks, cued, gridded, playlists, missing, unreadable: Int
-    let merged: Bool
-    let total_tracks, total_playlists: Int
+    var merged: Bool?
+    var total_tracks, total_playlists: Int?
+    // rekordbox → Serato only
+    var skipped, backed_up, memory_promoted, memory_dropped: Int?
+    var dry_run: Bool?
 }
 
 /// Every line the helper emits decodes into this; only the relevant fields are set.
@@ -56,6 +60,8 @@ final class Converter: ObservableObject {
     @Published var failure: Failure?
     @Published var query = ""
     @Published var focusSearchToken = 0
+    /// Pre-flight result awaiting the user's confirmation; non-nil shows the sheet.
+    @Published var pending: Counts?
 
     /// Search narrows what is drawn, never `crates` itself — `convert()` sends the
     /// helper the ids of everything picked, filtered in or out.
@@ -129,18 +135,29 @@ final class Converter: ObservableObject {
 
     // MARK: - actions
 
+    /// Where the crates are read from, and where they are written to, for `dir`.
+    var source: String {
+        prefs.dir == .seratoToRekordbox ? prefs.paths.serato : prefs.paths.output
+    }
+    var destination: String {
+        prefs.dir == .seratoToRekordbox ? prefs.paths.output : prefs.paths.serato
+    }
+
     func reload() async {
         phase = .listing
         banner = nil
         query = ""      // a stale filter over a fresh library reads as "it only found 3 crates"
         defer { phase = .idle }
         do {
-            let reply = try await run(["list", prefs.paths.serato], onProgress: { _, _ in })
+            let verb = prefs.dir == .seratoToRekordbox ? "list" : "rblist"
+            let reply = try await run([verb, source], onProgress: { _, _ in })
             crates = (reply.crates ?? []).enumerated().map { i, c in
                 Crate(id: i, name: c.parts.joined(separator: " / "), tracks: c.tracks, isOn: true)
             }
             if crates.isEmpty {
-                banner = .warning("That Serato library has no crates in it yet.")
+                banner = .warning(prefs.dir == .seratoToRekordbox
+                    ? "That Serato library has no crates in it yet."
+                    : "That rekordbox XML has no playlists in it.")
             }
         } catch let f as Failure {
             crates = []
@@ -151,21 +168,43 @@ final class Converter: ObservableObject {
         }
     }
 
-    func convert() async {
-        let selection = picked.map { String($0.id) }
-        let out = prefs.paths.output
+    /// Writing to Serato edits the user's audio files in place, so it is always
+    /// confirmed first. `rbpreflight` is the same code path as the real run with the
+    /// writes turned off, so what this shows can't drift from what will happen.
+    func preflight() async {
+        guard prefs.dir.writesAudioFiles else { await convert(); return }
         phase = .reading(done: 0, total: 0)
         banner = nil
         defer { phase = .idle }
         do {
-            let reply = try await run(["convert", prefs.paths.serato, out, selection.joined(separator: ",")]) {
+            let reply = try await run(["rbpreflight", source, destination, selectionArg]) {
                 [weak self] done, total in
+                Task { @MainActor in self?.phase = .reading(done: done, total: total) }
+            }
+            pending = reply.counts
+        } catch let f as Failure {
+            failure = f
+        } catch {
+            failure = Failure(message: "Couldn’t check those crates.", detail: "\(error)")
+        }
+    }
+
+    func convert() async {
+        phase = .reading(done: 0, total: 0)
+        banner = nil
+        pending = nil
+        defer { phase = .idle }
+        let toSerato = prefs.dir.writesAudioFiles
+        let args = toSerato ? ["rbconvert", source, destination, selectionArg]
+                            : ["convert", source, destination, selectionArg]
+        do {
+            let reply = try await run(args) { [weak self] done, total in
                 Task { @MainActor in
                     self?.phase = done >= total ? .writing : .reading(done: done, total: total)
                 }
             }
             phase = .writing
-            banner = .success(Self.summary(reply.counts, out: out))
+            banner = .success(Self.summary(reply.counts, to: destination, toSerato: toSerato))
         } catch let f as Failure {
             failure = f
         } catch {
@@ -173,14 +212,22 @@ final class Converter: ObservableObject {
         }
     }
 
-    private static func summary(_ c: Counts?, out: String) -> String {
+    private var selectionArg: String { picked.map { String($0.id) }.joined(separator: ",") }
+
+    private static func summary(_ c: Counts?, to out: String, toSerato: Bool) -> String {
         guard let c else { return "Done." }
-        let file = (out as NSString).lastPathComponent
-        var s = "\(c.tracks) tracks and \(c.playlists) playlists "
-             + (c.merged ? "merged into \(file)" : "written to \(file)")
-        if c.merged { s += " — \(c.total_tracks) tracks in total" }
-        let skipped = c.missing + c.unreadable
-        if skipped > 0 { s += ". \(skipped) file\(skipped == 1 ? "" : "s") couldn’t be read." }
+        let where_ = (out as NSString).lastPathComponent
+        var s: String
+        if toSerato {
+            s = "\(c.tracks) tracks tagged and \(c.playlists) crates written to \(where_)"
+            if let n = c.backed_up, n > 0 { s += " — \(n) original\(n == 1 ? "" : "s") backed up" }
+        } else {
+            s = "\(c.tracks) tracks and \(c.playlists) playlists "
+              + ((c.merged ?? false) ? "merged into \(where_)" : "written to \(where_)")
+            if c.merged ?? false, let t = c.total_tracks { s += " — \(t) tracks in total" }
+        }
+        let lost = c.missing + c.unreadable + (c.skipped ?? 0)
+        if lost > 0 { s += ". \(lost) file\(lost == 1 ? "" : "s") skipped." }
         return s
     }
 
@@ -214,8 +261,23 @@ final class Converter: ObservableObject {
         savePrefs()
     }
 
+    /// The rekordbox XML is the *source* in the reverse direction, so picking one
+    /// there has to refetch the crate list the way setSerato does.
+    func setOutputAndReload(_ path: String) async {
+        setOutput(path)
+        if prefs.dir == .rekordboxToSerato { await reload() }
+    }
+
     func setMode(_ mode: String) async {
         prefs.mode = mode
+        savePrefs()
+        await reload()
+    }
+
+    /// The crate list belongs to the source, so flipping direction has to refetch it.
+    func setDirection(_ d: Direction) async {
+        guard prefs.dir != d else { return }
+        prefs.dir = d
         savePrefs()
         await reload()
     }

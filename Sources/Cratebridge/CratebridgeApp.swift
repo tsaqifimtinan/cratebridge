@@ -39,9 +39,11 @@ struct CratebridgeApp: App {
             }
             .keyboardShortcut("o")
 
-            Button("Export XML…") {
+            // Named for the forward direction, but it picks the same file either way —
+            // in reverse that XML is the source, so the crate list has to refollow it.
+            Button(model.prefs.dir == .rekordboxToSerato ? "Choose XML…" : "Export XML…") {
                 if let path = Panels.chooseOutput(start: model.prefs.paths.output) {
-                    model.setOutput(path)
+                    Task { await model.setOutputAndReload(path) }
                 }
             }
             .keyboardShortcut("e")
@@ -115,13 +117,14 @@ struct SettingsView: View {
             LabeledContent("rekordbox XML:") {
                 pathRow(model.prefs.paths.output) {
                     if let p = Panels.chooseOutput(start: model.prefs.paths.output) {
-                        model.setOutput(p)
+                        Task { await model.setOutputAndReload(p) }
                     }
                 }
             }
 
-            Text("Default locations read ~/Music/_Serato_ and write ~/Music/rekordbox.xml. "
-               + "Converting again merges into the same file, keeping a .bak of the previous one.")
+            Text("Default locations use ~/Music/_Serato_ and ~/Music/rekordbox.xml. "
+               + "Serato → rekordbox merges into that XML, keeping a .bak of the previous one. "
+               + "rekordbox → Serato writes cues into the audio files, keeping a .bak of each.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

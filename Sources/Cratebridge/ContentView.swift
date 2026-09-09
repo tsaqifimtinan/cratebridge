@@ -8,6 +8,8 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            DirectionBar()
+            Divider()
             PathBar()
             Divider()
             crateList
@@ -15,6 +17,14 @@ struct ContentView: View {
             footer
         }
         .frame(minWidth: 620, minHeight: 440)
+        .sheet(isPresented: .init(get: { model.pending != nil },
+                                  set: { if !$0 { model.pending = nil } })) {
+            if let counts = model.pending {
+                PreflightSheet(counts: counts, destination: model.destination,
+                               cancel: { model.pending = nil },
+                               go: { Task { await model.convert() } })
+            }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard let folder = urls.first else { return false }
             return accept(folder)
@@ -92,8 +102,11 @@ struct ContentView: View {
             case .reading, .listing:
                 ProgressView().progressViewStyle(.linear)
             case .writing:
-                ProgressView { Text("Writing the rekordbox XML…") }
-                    .progressViewStyle(.linear)
+                ProgressView {
+                    Text(model.prefs.dir.writesAudioFiles
+                         ? "Writing crates and tagging tracks…" : "Writing the rekordbox XML…")
+                }
+                .progressViewStyle(.linear)
             case .idle:
                 EmptyView()
             }
@@ -104,7 +117,7 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .font(.callout)
                 Spacer()
-                Button("Convert") { Task { await model.convert() } }
+                Button("Convert") { Task { await model.preflight() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canConvert)
             }
@@ -114,11 +127,22 @@ struct ContentView: View {
 
     // MARK: - drop
 
-    /// Accepts the `_Serato_` folder itself, or a music folder that contains one.
+    /// Accepts the `_Serato_` folder itself, or a music folder that contains one —
+    /// and, when rekordbox is the source, a dropped .xml instead.
     private func accept(_ folder: URL) -> Bool {
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir),
-              isDir.boolValue else { return false }
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir)
+        else { return false }
+
+        if !isDir.boolValue {
+            guard model.prefs.dir == .rekordboxToSerato,
+                  folder.pathExtension.lowercased() == "xml" else {
+                model.banner = .warning("Drop a rekordbox XML export, or a Serato library folder.")
+                return false
+            }
+            Task { await model.setOutputAndReload(folder.path) }
+            return true
+        }
 
         let candidate = folder.lastPathComponent == "_Serato_"
             ? folder : folder.appendingPathComponent("_Serato_")
@@ -133,7 +157,86 @@ struct ContentView: View {
     }
 }
 
+// MARK: - pre-flight
+
+/// Shown before a rekordbox → Serato run, because that one rewrites audio files.
+/// Every number here came from the real conversion with its writes turned off.
+private struct PreflightSheet: View {
+    let counts: Counts
+    let destination: String
+    let cancel: () -> Void
+    let go: () -> Void
+
+    private var skipped: Int { counts.missing + counts.unreadable + (counts.skipped ?? 0) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Write to Serato?").font(.headline)
+
+            Text("Cue points and beatgrids are written **into the audio files "
+                 + "themselves**. A “.bak” copy is made beside each one first.")
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                row("Tracks to tag", "\(counts.tracks)")
+                row("Crates to write", "\(counts.playlists)")
+                if let n = counts.backed_up, n > 0 { row("Originals to back up", "\(n)") }
+                if let n = counts.memory_promoted, n > 0 {
+                    row("Moved into free hot cue slots", "\(n)", note: true)
+                }
+                if let n = counts.memory_dropped, n > 0 {
+                    // Serato gives loops their own slots; rekordbox shares one set of
+                    // 8 with hot cues, so a full track has nowhere left to put them.
+                    row("Dropped — all 8 cue slots full", "\(n)", note: true)
+                }
+                if skipped > 0 { row("Files skipped", "\(skipped)", note: true) }
+            }
+            .font(.callout)
+
+            Text("Into \(destination.tildeAbbreviated)")
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.head)
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+                Button("Write", action: go).keyboardShortcut(.defaultAction)
+                    .disabled(counts.tracks == 0 && counts.playlists == 0)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    @ViewBuilder private func row(_ label: String, _ value: String, note: Bool = false) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(note ? .secondary : .primary)
+            Text(value).monospacedDigit().gridColumnAlignment(.trailing)
+        }
+    }
+}
+
 // MARK: - pieces
+
+/// The direction switch. It sits above the paths because it decides what they mean.
+private struct DirectionBar: View {
+    @EnvironmentObject var model: Converter
+
+    var body: some View {
+        Picker("", selection: .init(get: { model.prefs.dir },
+                                    set: { d in Task { await model.setDirection(d) } })) {
+            ForEach(Direction.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .disabled(model.phase.busy)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
 
 private struct PathBar: View {
     @EnvironmentObject var model: Converter
@@ -141,9 +244,9 @@ private struct PathBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "music.note.list").foregroundStyle(.secondary)
-            Text(model.prefs.paths.serato.tildeAbbreviated)
+            Text(model.source.tildeAbbreviated)
             Image(systemName: "arrow.right").foregroundStyle(.secondary).font(.caption)
-            Text(model.prefs.paths.output.tildeAbbreviated)
+            Text(model.destination.tildeAbbreviated)
             Spacer()
             Button("Change…") { Panels.openSettings() }
                 .controlSize(.small)
