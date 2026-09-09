@@ -188,7 +188,7 @@ private struct CrateListHeader: View {
     @ObservedObject var model: Converter
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { !model.visible.isEmpty && model.visible.allSatisfy(\.isOn) },
                 set: { model.setAll($0) }
@@ -215,7 +215,7 @@ private struct CrateRow: View {
     let toggle: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 10) {
             Toggle("", isOn: Binding(get: { crate.isOn }, set: { _ in toggle() }))
                 .labelsHidden()
                 .accessibilityLabel(crate.name)

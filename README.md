@@ -196,10 +196,10 @@ python.org Python it shows you the installer link it found and asks before downl
 (the install itself needs your password); then it creates `.venv` and puts PyInstaller in
 it. Delete `.venv` if you ever want it rebuilt from scratch.
 
-Swift comes from the **Command Line Tools** — full Xcode is not required. Building with only
-the CLT means the app is built for the machine that built it; install Xcode and `build.sh`
-detects it and produces a universal2 binary instead. `Package.swift` opens directly in Xcode
-as a project if you'd rather work there.
+Swift comes from the **Command Line Tools** — full Xcode is not required, including for the
+universal2 build: `build.sh` compiles the app once per triple and `lipo`s the two together,
+which the CLT can do on its own. `Package.swift` opens directly in Xcode as a project if
+you'd rather work there.
 
 The app icon is built from `finallogo.png` (1024×1024) in the repo root, via `sips` and
 `iconutil`. That file is gitignored, so a fresh clone builds without an icon until you drop
@@ -207,10 +207,13 @@ your own artwork in.
 
 PyInstaller needs the **python.org universal2** Python (3.12 or 3.13) rather than whatever
 `python3` you have — it can't bundle Apple's `/usr/bin/python3`, and Homebrew's is arm64-only.
+That universal2 base is what gives the bundled converter its Intel slice, so `build.sh` stops
+with an error rather than quietly shipping an arm64-only helper if the `.venv` isn't one.
 
 That produces `Cratebridge.app` (~21 MB) and `Cratebridge.dmg`, ad-hoc signed (required for
-the app to launch at all on Apple Silicon) with a drag-to-Applications shortcut. Attach it to
-a GitHub Release.
+the app to launch at all on Apple Silicon) with a drag-to-Applications shortcut. Both the app
+and the converter are universal2, so the same DMG runs on Apple Silicon and Intel Macs
+(macOS 13 or later). Attach it to a GitHub Release.
 
 If a built app won't start, run the binary directly — a double-clicked app swallows output:
 

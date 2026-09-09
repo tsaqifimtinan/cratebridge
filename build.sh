@@ -8,7 +8,7 @@
 # Installs what it needs: the python.org universal2 Python (not /usr/bin/python3,
 # which PyInstaller refuses to bundle, and not Homebrew's, which is arm64-only),
 # a .venv, and PyInstaller. Swift comes from the Command Line Tools; full Xcode is
-# not required.
+# not required, including for the universal2 (arm64 + x86_64) output.
 set -e
 
 APP="Cratebridge"
@@ -72,23 +72,20 @@ fi
 
 rm -rf pybuild "$APP.app" "$APP.dmg" dmg
 
-# A universal2 build needs xcbuild, which only ships with full Xcode — the Command
-# Line Tools alone can only build for the machine doing the building. Detected
-# rather than assumed so the same script works either way.
-if [ -x /Library/Developer/SharedFrameworks/XCBuild.framework/Versions/A/Support/xcbuild ]; then
-    ARCHS="--arch arm64 --arch x86_64"
-    PYARCH="--target-arch universal2"
-else
-    ARCHS=""
-    PYARCH=""
-    echo "note: full Xcode not found — building for $(uname -m) only, not universal2" >&2
-fi
-
 # ---------------------------------------------------------------- Python helper
+# PyInstaller can only produce a universal2 helper if the Python underneath it is
+# one. Checked rather than assumed: a thin .venv would otherwise give a bundle
+# that looks fine here and won't launch on Intel.
+case "$(lipo -archs .venv/bin/python3)" in
+    *x86_64*arm64* | *arm64*x86_64*) ;;
+    *) echo "the .venv Python isn't universal2 — delete .venv and re-run" >&2; exit 1 ;;
+esac
+
 # --onedir, not --onefile: onefile unpacks itself to a temp dir on every launch,
 # which costs about a second per conversion and signs badly inside a bundle.
 echo "==> bundling the converter"
-.venv/bin/pyinstaller --noconfirm --clean --onedir --console --name s2r $PYARCH \
+.venv/bin/pyinstaller --noconfirm --clean --onedir --console --name s2r \
+    --target-arch universal2 \
     --distpath pybuild/dist --workpath pybuild/build --specpath pybuild \
     bridge.py
 
@@ -111,10 +108,19 @@ fi
 
 # -------------------------------------------------------------------- Swift app
 echo "==> building the app"
-swift build -c release $ARCHS
-# ponytail: ask SwiftPM where it put the binary rather than guess — the path
-# differs between single-arch and universal builds.
-BIN=$(swift build -c release $ARCHS --show-bin-path)/$APP
+# ponytail: two thin builds glued with lipo. SwiftPM dropped --arch in 6.3, and its
+# remaining universal path wants xcbuild from full Xcode; cross-compiling by triple
+# needs only the Command Line Tools. Deployment target matches Package.swift.
+ARM=arm64-apple-macosx13.0
+INTEL=x86_64-apple-macosx13.0
+for triple in $ARM $INTEL; do
+    swift build -c release --triple "$triple"
+done
+# Ask SwiftPM where it put each binary rather than guess at .build/<triple>/release.
+BIN=pybuild/$APP
+lipo -create -output "$BIN" \
+    "$(swift build -c release --triple $ARM --show-bin-path)/$APP" \
+    "$(swift build -c release --triple $INTEL --show-bin-path)/$APP"
 
 # ---------------------------------------------------------------- assemble .app
 echo "==> assembling $APP.app"
@@ -143,4 +149,5 @@ hdiutil create -volname "$APP" -srcfolder dmg -ov -format UDZO "$APP.dmg"
 
 echo
 echo "built $APP.app ($(du -sh "$APP.app" | cut -f1)) and $APP.dmg — version $VERSION"
-lipo -archs "$CONTENTS/MacOS/$APP"
+echo "app:       $(lipo -archs "$CONTENTS/MacOS/$APP")"
+echo "converter: $(lipo -archs "$CONTENTS/Resources/s2r/s2r")"
