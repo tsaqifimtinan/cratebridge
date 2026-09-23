@@ -12,9 +12,7 @@ Python, so nothing needs installing to use it.
 Download `Cratebridge.dmg` from [Releases](../../releases), open it, and drag the app to
 Applications. macOS 13 or later.
 
-The first launch will be blocked — macOS says it "can't verify the developer" because the
-app isn't notarized (that costs $99/year; this is free and the source is right here). To
-allow it:
+The first launch will be blocked. To allow it:
 
 1. Try to open the app once, and dismiss the warning.
 2. Open **System Settings → Privacy & Security**, scroll down to the message about
