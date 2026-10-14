@@ -152,7 +152,7 @@ final class Converter: ObservableObject {
             let verb = prefs.dir == .seratoToRekordbox ? "list" : "rblist"
             let reply = try await run([verb, source], onProgress: { _, _ in })
             crates = (reply.crates ?? []).enumerated().map { i, c in
-                Crate(id: i, name: c.parts.joined(separator: " / "), tracks: c.tracks, isOn: true)
+                Crate(id: i, name: c.parts.joined(separator: " / "), tracks: c.tracks, isOn: false)
             }
             if crates.isEmpty {
                 banner = .warning(prefs.dir == .seratoToRekordbox
