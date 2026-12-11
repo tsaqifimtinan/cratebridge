@@ -113,14 +113,17 @@ echo "==> building the app"
 # needs only the Command Line Tools. Deployment target matches Package.swift.
 ARM=arm64-apple-macosx13.0
 INTEL=x86_64-apple-macosx13.0
+# Ask SwiftPM where it put each binary rather than guess at .build/<triple>/release,
+# and copy it out straight away: newer SwiftPM (the swift-build engine) writes every
+# triple to the same .build/out/Products/Release, so the second build would otherwise
+# overwrite the first and lipo would be handed one thin binary twice.
 for triple in $ARM $INTEL; do
     swift build -c release --triple "$triple"
+    cp "$(swift build -c release --triple "$triple" --show-bin-path)/$APP" \
+        "pybuild/$APP-${triple%%-*}"
 done
-# Ask SwiftPM where it put each binary rather than guess at .build/<triple>/release.
 BIN=pybuild/$APP
-lipo -create -output "$BIN" \
-    "$(swift build -c release --triple $ARM --show-bin-path)/$APP" \
-    "$(swift build -c release --triple $INTEL --show-bin-path)/$APP"
+lipo -create -output "$BIN" "pybuild/$APP-arm64" "pybuild/$APP-x86_64"
 
 # ---------------------------------------------------------------- assemble .app
 echo "==> assembling $APP.app"

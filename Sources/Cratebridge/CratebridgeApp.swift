@@ -53,6 +53,10 @@ struct CratebridgeApp: App {
             Button("Reload Crates") { Task { await model.reload() } }
                 .keyboardShortcut("r")
                 .disabled(model.phase.busy)
+
+            Button("Export Crates as Text…") { Task { await model.exportText() } }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!model.canConvert)
         }
 
         CommandGroup(after: .pasteboard) {
@@ -93,6 +97,7 @@ struct CratebridgeApp: App {
 
 struct SettingsView: View {
     @EnvironmentObject var model: Converter
+    @AppStorage(textDetailsKey) private var textDetails = true
 
     private var custom: Bool { model.prefs.mode == "custom" }
 
@@ -121,6 +126,8 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            Toggle("Include BPM, key and length in text exports", isOn: $textDetails)
 
             Text("Default locations use ~/Music/_Serato_ and ~/Music/rekordbox.xml. "
                + "Serato → rekordbox merges into that XML, keeping a .bak of the previous one. "

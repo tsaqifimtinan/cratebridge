@@ -19,6 +19,16 @@ The same two calls in the other direction, rekordbox XML in and Serato out:
     bridge.py rbconvert   <xml> <serato_dir> <0,3,7>
         {"ok": true, "counts": {...}}
 
+A readable tracklist (.txt) of the picked crates, from either library — nothing in
+the library is touched:
+
+    bridge.py export <serato|rekordbox> <source> <dest> <0,3,7> <files|single> <full|simple>
+        {"progress": ...}   (repeatedly)
+        {"ok": true, "exported": {"playlists": 3, "tracks": 112, "missing": 0, "files": [...]}}
+
+`dest` is a folder for `files` (one .txt per crate) and the file itself for `single`.
+`simple` leaves out BPM, key and length.
+
 `rbconvert` rewrites the user's audio files, so the app runs `rbpreflight` first —
 same code path, nothing written — and shows those counts for confirmation.
 
@@ -113,6 +123,28 @@ def do_rekordbox_convert(xml_path, serato_dir, selection, dry_run):
     emit({"ok": True, "counts": counts})
 
 
+def do_export_text(kind, source, dest, selection, combined, detailed):
+    """Write the picked crates as plain-text tracklists. Read-only against the library."""
+    if kind == "rekordbox":
+        picked = picked_from(rekordbox_crates_at(source), selection)
+        load = s2r.rekordbox_loader(source)  # parses the XML again; cheap next to the track reads
+    else:
+        picked = picked_from(crates_at(source), selection)
+        load = s2r.serato_loader()
+    try:
+        counts = s2r.export_text(
+            picked, dest, load, detailed=detailed, combined=combined,
+            progress=lambda d, n: emit({"progress": {"done": d, "total": n}}))
+    except PermissionError as e:
+        fail(f"Couldn’t write to {dest}. Check the folder’s permissions, or choose "
+             f"a different one.", e)
+    except OSError as e:
+        fail(f"Couldn’t write to {dest}.", e)
+    except Exception as e:  # noqa: BLE001 — a parser crash must not reach the user raw
+        fail("The export failed unexpectedly. Your library was not changed.", e)
+    emit({"ok": True, "exported": counts})
+
+
 def do_convert(serato_dir, out, selection):
     picked = picked_from(crates_at(serato_dir), selection)
     try:
@@ -143,13 +175,19 @@ def main():
             do_rekordbox_convert(xml_path, serato_dir, selection, dry_run=True)
         case ["rbconvert", xml_path, serato_dir, selection]:
             do_rekordbox_convert(xml_path, serato_dir, selection, dry_run=False)
+        case ["export", ("serato" | "rekordbox") as kind, source, dest, selection,
+              ("files" | "single") as layout, ("full" | "simple") as detail]:
+            do_export_text(kind, source, dest, selection,
+                           combined=layout == "single", detailed=detail == "full")
         case ["version"]:
             emit({"ok": True, "version": s2r.VERSION})
         case _:
             fail(f"usage: {sys.argv[0]} list <serato_dir> | "
                  f"convert <serato_dir> <out_xml> <indices> | rblist <xml> | "
                  f"rbpreflight <xml> <serato_dir> <indices> | "
-                 f"rbconvert <xml> <serato_dir> <indices> | version")
+                 f"rbconvert <xml> <serato_dir> <indices> | "
+                 f"export <serato|rekordbox> <source> <dest> <indices> "
+                 f"<files|single> <full|simple> | version")
 
 
 if __name__ == "__main__":

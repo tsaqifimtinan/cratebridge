@@ -1147,6 +1147,170 @@ def rekordbox_convert(xml_path, serato_dir, crates, progress=None, dry_run=True)
             "memory_dropped": notes["memory_dropped"]}
 
 
+# ------------------------------------------------------------- text export
+#
+# A plain-text tracklist of a crate or playlist, for people who don't have Serato or
+# rekordbox open: another DJ, a client, a venue. It runs on the same Track IR as the
+# conversions, so one renderer serves both libraries — only the loader (where a
+# path's metadata comes from) differs.
+
+_UNSAFE_FILENAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def format_duration(seconds):
+    """225 -> '3:45', 7500 -> '2:05:00'. Empty when the length is unknown."""
+    if not seconds or seconds < 0:
+        return ""
+    h, rem = divmod(int(round(seconds)), 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def format_total(seconds):
+    """7500 -> '2h 05m', 1500 -> '25m' — a whole-set length, so minutes are enough."""
+    h, m = divmod(max(1, int(round(seconds / 60))), 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m"
+
+
+def _one_line(s):
+    return " ".join(_clean(s).split())
+
+
+def track_title(t):
+    """'Artist - Title', falling back to whatever the file knows about itself."""
+    name, artist = _one_line(t.name), _one_line(t.artist)
+    if name and artist:
+        return f"{artist} - {name}"
+    return name or artist or Path(t.location).stem
+
+
+def track_details(t):
+    """'128 BPM · 8A · 3:45', leaving out whatever isn't known."""
+    bits = []
+    if t.grid:
+        bits.append(f"{t.grid[0][1]:.0f} BPM")
+    if t.key:
+        bits.append(_one_line(t.key))
+    if t.duration:
+        bits.append(format_duration(t.duration))
+    return " \u00b7 ".join(bits)
+
+
+def render_text(title, tracks, detailed=True):
+    """One crate as text. `detailed=False` is just the numbered 'Artist - Title' list."""
+    count = f"{len(tracks)} track{'' if len(tracks) == 1 else 's'}"
+    lengths = [t.duration for t in tracks if t.duration]
+    if detailed and lengths:
+        # "~" when some tracks (m4a, missing files) have no length: a total that is
+        # quietly too short would be worse than one marked as approximate.
+        count += f" \u00b7 {'~' if len(lengths) < len(tracks) else ''}{format_total(sum(lengths))}"
+
+    lines = [title, "=" * len(title), count, ""]
+    width = len(str(len(tracks)))
+    for i, t in enumerate(tracks, 1):
+        line = f"{i:>{width}}. {track_title(t)}"
+        extra = track_details(t) if detailed else ""
+        lines.append(f"{line}  [{extra}]" if extra else line)
+    return "\n".join(lines) + "\n"
+
+
+def text_filename(parts, n=1):
+    """['GIGS', 'wedding 23/5'] -> 'GIGS - wedding 23-5.txt'. `n` > 1 adds ' (n)'."""
+    name = _UNSAFE_FILENAME.sub("-", " - ".join(parts)).strip(" .")[:80].strip(" .")
+    return f"{name or 'crate'}{f' ({n})' if n > 1 else ''}.txt"
+
+
+def serato_loader():
+    """path -> Track read from the audio file's own tags, or None if it can't be read."""
+    def load(path):
+        return read_track(path) if os.path.exists(path) else None
+    return load
+
+
+def rekordbox_loader(xml_path):
+    """path -> Track from the XML's own <TRACK>, or None if the XML doesn't list it.
+
+    Nothing is read from disk: rekordbox keeps title, artist, BPM and key in the XML.
+    """
+    elements, _ = parse_xml(xml_path)
+
+    def load(path):
+        el = elements.get(path)
+        return track_from_element(el) if el is not None else None
+    return load
+
+
+def export_text(crates, dest, load, detailed=True, combined=False, progress=None):
+    """Write `crates` as plain-text tracklists and return the counts.
+
+    `dest` is a folder (one .txt per crate), or with `combined` a single file that
+    holds every crate. "-" writes the combined text to stdout. A track `load` can't
+    find is still listed — the crate says it is there — by its file name, and counted
+    in `missing`. Existing files at the destination are overwritten: re-exporting a
+    crate is how you refresh its list.
+    """
+    wanted = list(dict.fromkeys(p for c in crates for p in c.paths))
+    found = {}
+    for done, path in enumerate(wanted):
+        if progress:
+            progress(done, len(wanted))
+        found[path] = load(path)
+
+    sections = []
+    for c in crates:
+        tracks = [found[p] if found[p] is not None else Track(location=p, name=Path(p).stem)
+                  for p in c.paths]
+        sections.append((c, render_text(" / ".join(c.parts), tracks, detailed)))
+
+    files = []
+    if dest == "-":
+        sys.stdout.buffer.write("\n".join(text for _, text in sections).encode("utf-8"))
+    elif combined:
+        out = Path(dest)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("\n".join(text for _, text in sections), encoding="utf-8")
+        files.append(str(out))
+    else:
+        folder = Path(dest)
+        folder.mkdir(parents=True, exist_ok=True)
+        used = set()
+        for c, text in sections:
+            n = 1
+            while text_filename(c.parts, n).lower() in used:  # two crates, one filename
+                n += 1
+            name = text_filename(c.parts, n)
+            used.add(name.lower())
+            (folder / name).write_text(text, encoding="utf-8")
+            files.append(str(folder / name))
+
+    return {"playlists": len(crates),
+            "tracks": sum(len(c.paths) for c in crates),
+            "missing": sum(1 for t in found.values() if t is None),
+            "files": files}
+
+
+def main_export_txt(args, serato_dir, xml_path):
+    """Print a readable tracklist of the chosen crates, from either library."""
+    try:
+        if args.rekordbox:
+            crates, load = list_rekordbox_crates(xml_path), rekordbox_loader(xml_path)
+        else:
+            crates, load = list_crates(serato_dir), serato_loader()
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
+    if not args.all and sys.stdin.isatty():
+        crates = pick_crates(crates)
+
+    try:
+        s = export_text(crates, args.export_txt, load, detailed=not args.simple,
+                        combined=args.combined)
+    except OSError as e:
+        sys.exit(f"couldn't write {args.export_txt}: {e}")
+    where = "stdout" if args.export_txt == "-" else args.export_txt
+    print(f"{s['playlists']} tracklists ({s['tracks']} tracks, {s['missing']} not found) "
+          f"written to {where}", file=sys.stderr)
+
+
 def main_to_serato(args, serato_dir, output):
     """The reverse direction: rekordbox XML in, Serato crates and tagged files out.
 
@@ -1200,6 +1364,17 @@ def main():
                          "into the Serato library (rewrites your audio files)")
     ap.add_argument("-n", "--dry-run", action="store_true",
                     help="with --to-serato, report what would be written and stop")
+    ap.add_argument("--export-txt", metavar="DEST",
+                    help="write a readable tracklist (.txt) of the chosen crates instead of "
+                         "converting: DEST is a folder (one file per crate), or a file with "
+                         "--combined, or - for stdout")
+    ap.add_argument("--rekordbox", action="store_true",
+                    help="with --export-txt, read the playlists from the rekordbox XML "
+                         "(-o) instead of the Serato library")
+    ap.add_argument("--simple", action="store_true",
+                    help="with --export-txt, list only 'Artist - Title' (no BPM, key or length)")
+    ap.add_argument("--combined", action="store_true",
+                    help="with --export-txt, put every crate in the one file DEST")
     args = ap.parse_args()
 
     serato_dir = args.serato_dir or str(serato_default)
@@ -1207,6 +1382,9 @@ def main():
     if args.save:
         save_settings({"mode": "custom", "serato": serato_dir,
                        "output": settings["output"] if output == "-" else output})
+
+    if args.export_txt:
+        return main_export_txt(args, serato_dir, output)
 
     if args.to_serato:
         return main_to_serato(args, serato_dir, output)

@@ -533,6 +533,97 @@ def test_bridge():
     print(f"  bridge: {len(crates)} crates listed, progress streamed, errors readable")
 
 
+def _text_fixture(d):
+    """A tiny rekordbox XML with three tracks, one of them without length or tempo."""
+    tracks = {
+        "/m/a.mp3": s2r.Track("/m/a.mp3", "One More Time", "Daft Punk", key="Bm",
+                              duration=320, grid=[(0.0, 122.99)]),
+        "/m/b.mp3": s2r.Track("/m/b.mp3", "Strobe", "deadmau5", duration=637),
+        "/m/c.m4a": s2r.Track("/m/c.m4a", "No Length", "Someone"),
+    }
+    xml = f"{d}/lib.xml"
+    s2r.build_xml({p: s2r.track_element(t) for p, t in tracks.items()},
+                  {("GIGS", "wedding 23/5"): list(tracks), ("short",): ["/m/a.mp3"]}
+                  ).write(xml, encoding="UTF-8", xml_declaration=True)
+    return xml
+
+
+def test_text_export():
+    """The tracklist other people read: wording, numbering, filenames, and the
+    degradations — an unknown length is marked approximate, never silently short."""
+    assert s2r.format_duration(225) == "3:45" and s2r.format_duration(7500) == "2:05:00"
+    assert s2r.format_duration(0) == "" and s2r.format_total(7500) == "2h 05m"
+    assert s2r.text_filename(["GIGS", "wedding 23/5/2026"]) == "GIGS - wedding 23-5-2026.txt"
+    assert s2r.text_filename(["..."]) == "crate.txt", "an all-dots name must not become hidden"
+    assert s2r.text_filename(["a"], 2) == "a (2).txt"
+
+    t = s2r.Track("/m/a.mp3", "Title\nTwo", "Artist", key="8A", duration=61, grid=[(0, 127.6)])
+    text = s2r.render_text("Set", [t] * 10)
+    assert text.startswith("Set\n===\n10 tracks \u00b7 10m\n\n"), text
+    assert " 1. Artist - Title Two  [128 BPM \u00b7 8A \u00b7 1:01]\n" in text, "numbers align to width"
+    assert "10. Artist - Title Two" in text
+    assert "[" not in s2r.render_text("Set", [t], detailed=False), "simple mode has no details"
+    assert s2r.render_text("Set", [s2r.Track("/m/x.mp3", "x"), t]).count("~") == 1
+
+    with tempfile.TemporaryDirectory() as d:
+        xml = _text_fixture(d)
+        crates = s2r.list_rekordbox_crates(xml)
+        load = s2r.rekordbox_loader(xml)
+        c = s2r.export_text(crates, f"{d}/out", load)
+        names = sorted(Path(f).name for f in c["files"])
+        assert names == ["GIGS - wedding 23-5.txt", "short.txt"], names
+        body = Path(d, "out", "GIGS - wedding 23-5.txt").read_text(encoding="utf-8")
+        assert body.splitlines()[:3] == ["GIGS / wedding 23/5", "=" * 19, "3 tracks \u00b7 ~16m"]
+        assert "1. Daft Punk - One More Time  [123 BPM \u00b7 Bm \u00b7 5:20]" in body
+        assert "3. Someone - No Length\n" in body
+
+        # one file holding everything; and a missing track is listed, not dropped
+        one = s2r.export_text(crates, f"{d}/all.txt", load, combined=True)
+        assert one["files"] == [f"{d}/all.txt"]
+        assert Path(d, "all.txt").read_text(encoding="utf-8").count("\n\n") >= 2
+
+        gone = s2r.Crate(["x"], ["/no/such/Some Song.mp3"])
+        r = s2r.export_text([gone], f"{d}/g.txt", s2r.serato_loader(), combined=True)
+        assert r["missing"] == 1
+        assert "1. Some Song\n" in Path(d, "g.txt").read_text(encoding="utf-8")
+
+        # two crates that flatten to one filename must not overwrite each other
+        a, b = s2r.Crate(["a/b"], ["/m/a.mp3"]), s2r.Crate(["a-b"], ["/m/b.mp3"])
+        r = s2r.export_text([a, b], f"{d}/dup", load)
+        assert len(set(r["files"])) == 2 and len(list(Path(d, "dup").iterdir())) == 2
+    print("  text export: wording, filenames, combined, missing tracks, collisions")
+
+
+def test_text_export_bridge():
+    """The app's side of the contract, with no Serato library needed."""
+    import json
+    import subprocess
+
+    def run(*args):
+        p = subprocess.run(["python3", "bridge.py", *args], capture_output=True, text=True)
+        return p.returncode, [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
+
+    with tempfile.TemporaryDirectory() as d:
+        xml = _text_fixture(d)
+        code, lines = run("export", "rekordbox", xml, f"{d}/one.txt", "0", "single", "full")
+        assert code == 0 and lines[-1]["ok"], lines[-1]
+        assert lines[-1]["exported"]["files"] == [f"{d}/one.txt"]
+        assert any("progress" in ln for ln in lines)
+
+        code, lines = run("export", "rekordbox", xml, f"{d}/many", "0,1", "files", "simple")
+        assert code == 0 and len(lines[-1]["exported"]["files"]) == 2
+        assert "[" not in Path(lines[-1]["exported"]["files"][0]).read_text(encoding="utf-8")
+
+        code, lines = run("export", "rekordbox", xml, f"{d}/x.txt", "99", "single", "full")
+        assert code == 1 and "Reload" in lines[-1]["error"]
+        code, lines = run("export", "rekordbox", "/nope.xml", f"{d}/x.txt", "0", "single", "full")
+        assert code == 1 and "Traceback" not in lines[-1]["error"]
+        blocker = Path(d, "file"); blocker.write_text("")   # a file where a folder is needed
+        code, lines = run("export", "rekordbox", xml, str(blocker / "sub"), "0", "files", "full")
+        assert code == 1 and lines[-1]["ok"] is False and lines[-1]["detail"]
+    print("  text export bridge: single/folder layouts, progress, readable errors")
+
+
 def _all_crates():
     for f in sorted((SERATO / "Subcrates").glob("*.crate")):
         yield f.stem.split("%%"), s2r.crate_tracks(f)
@@ -545,7 +636,8 @@ if __name__ == "__main__":
                test_merge_updates_in_place, test_convert_merges_file,
                test_convert_counts, test_settings, test_encoders_round_trip,
                test_tag_write_round_trip, test_round_trip, test_bridge,
-               test_loop_sharing_a_cue_position, test_rekordbox_bridge):
+               test_loop_sharing_a_cue_position, test_rekordbox_bridge,
+               test_text_export, test_text_export_bridge):
         print(fn.__name__)
         fn()
     print("ok")

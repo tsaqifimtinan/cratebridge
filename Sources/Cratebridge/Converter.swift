@@ -17,6 +17,16 @@ struct Counts: Decodable {
     var dry_run: Bool?
 }
 
+/// What a text export reports back.
+struct ExportInfo: Decodable {
+    let playlists, tracks, missing: Int
+    let files: [String]
+}
+
+/// UserDefaults key for the "include BPM, key and length" setting. A plain global so
+/// the Settings toggle (@AppStorage) and the Converter read the same value.
+let textDetailsKey = "textExportDetails"
+
 /// Every line the helper emits decodes into this; only the relevant fields are set.
 private struct Reply: Decodable {
     struct CrateInfo: Decodable { let parts: [String]; let tracks: Int }
@@ -26,6 +36,7 @@ private struct Reply: Decodable {
     var detail: String?
     var crates: [CrateInfo]?
     var counts: Counts?
+    var exported: ExportInfo?
     var progress: Progress?
 }
 
@@ -35,6 +46,7 @@ struct Failure: Identifiable, Error {
     let id = UUID()
     let message: String
     let detail: String?
+    var title = "Conversion failed"
 }
 
 enum Phase: Equatable {
@@ -213,6 +225,52 @@ final class Converter: ObservableObject {
     }
 
     private var selectionArg: String { picked.map { String($0.id) }.joined(separator: ",") }
+
+    // MARK: - text export
+
+    /// Writes the picked crates as plain-text tracklists a DJ or client can read
+    /// without Serato or rekordbox. One crate → a file the user names; several → a
+    /// folder with one .txt each. Never touches the library, in either direction.
+    func exportText() async {
+        let chosen = picked
+        guard !chosen.isEmpty, !phase.busy else { return }
+        let single = chosen.count == 1
+        guard let dest = single
+            ? Panels.chooseTextFile(suggested: Panels.textFileName(for: chosen[0].name))
+            : Panels.chooseTextFolder(count: chosen.count)
+        else { return }
+
+        phase = .reading(done: 0, total: 0)
+        banner = nil
+        defer { phase = .idle }
+        // Unset means on — the toggle defaults to including BPM, key and length.
+        let detailed = UserDefaults.standard.object(forKey: textDetailsKey) as? Bool ?? true
+        let args = ["export", prefs.dir == .seratoToRekordbox ? "serato" : "rekordbox",
+                    source, dest, selectionArg, single ? "single" : "files",
+                    detailed ? "full" : "simple"]
+        do {
+            let reply = try await run(args) { [weak self] done, total in
+                Task { @MainActor in self?.phase = .reading(done: done, total: total) }
+            }
+            banner = .success(Self.exportSummary(reply.exported, to: dest))
+        } catch let f as Failure {
+            failure = Failure(message: f.message, detail: f.detail, title: "Export failed")
+        } catch {
+            failure = Failure(message: "The export failed.", detail: "\(error)",
+                              title: "Export failed")
+        }
+    }
+
+    private static func exportSummary(_ e: ExportInfo?, to dest: String) -> String {
+        guard let e else { return "Done." }
+        let lists = "\(e.playlists) tracklist\(e.playlists == 1 ? "" : "s")"
+        var s = "Exported \(lists) (\(e.tracks) tracks) to \((dest as NSString).lastPathComponent)"
+        if e.missing > 0 {
+            s += ". \(e.missing) track\(e.missing == 1 ? "" : "s") couldn’t be read, "
+               + "so \(e.missing == 1 ? "it is" : "they are") listed by file name only."
+        }
+        return s
+    }
 
     private static func summary(_ c: Counts?, to out: String, toSerato: Bool) -> String {
         guard let c else { return "Done." }

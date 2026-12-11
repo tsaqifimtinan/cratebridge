@@ -32,6 +32,7 @@ and click **Convert**.
 |---|---|
 | ⌘O | Open Serato Folder… |
 | ⌘E | Export XML… — pick where the XML goes |
+| ⇧⌘E | Export Crates as Text… — a readable tracklist (.txt) |
 | ⌘R | Reload crates |
 | ⌘A / ⇧⌘A | Select / deselect every crate |
 | ⌘F | Find Crate… — jump to the filter field |
@@ -147,6 +148,39 @@ The app works the same way — it converts into the XML shown above the crate li
 Preferences → Advanced → Database → rekordbox XML → set the imported library file to your
 `rekordbox.xml`. The XML tree then appears in the sidebar; drag the playlists into your
 collection.
+
+## Sharing a tracklist
+
+Tick one or more crates and click **Export Text…** (⇧⌘E) to save them as plain-text
+tracklists for another DJ, a client or a venue — people who don't have Serato or rekordbox.
+One crate asks for a file name; several ask for a folder and get one `.txt` each. It works
+in either direction (from the Serato library, or from the rekordbox XML), and never changes
+your library.
+
+```
+GIGS / PROMISE
+==============
+3 tracks · ~16m
+
+1. Daft Punk - One More Time  [123 BPM · Bm · 5:20]
+2. deadmau5 - Strobe  [10:37]
+3. Someone - No Length
+```
+
+BPM, key and length are included by default; turn that off in Settings (⌘,) for a bare
+`Artist - Title` list. The `~` on the total means some tracks had no length, so it is
+approximate. A track whose file can't be read is still listed, by file name.
+
+From the command line:
+
+```sh
+python3 serato2rekordbox.py --export-txt ~/Desktop/tracklists          # a folder, one file per crate
+python3 serato2rekordbox.py --export-txt set.txt --combined --all       # every crate in one file
+python3 serato2rekordbox.py --rekordbox -o rekordbox.xml --export-txt -  # from the XML, to stdout
+python3 serato2rekordbox.py --export-txt lists --simple                 # no BPM / key / length
+```
+
+Re-exporting a crate overwrites its earlier `.txt`.
 
 ## What gets converted
 

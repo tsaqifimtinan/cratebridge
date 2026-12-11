@@ -37,7 +37,7 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
-        .alert("Conversion failed",
+        .alert(model.failure?.title ?? "Conversion failed",
                isPresented: .init(get: { model.failure != nil },
                                   set: { if !$0 { model.failure = nil } }),
                presenting: model.failure) { failure in
@@ -117,6 +117,9 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .font(.callout)
                 Spacer()
+                Button("Export Text…") { Task { await model.exportText() } }
+                    .disabled(!model.canConvert)
+                    .help("Save the ticked crates as readable tracklists (.txt)")
                 Button("Convert") { Task { await model.preflight() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.canConvert)
@@ -405,6 +408,36 @@ enum Panels {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = URL(fileURLWithPath: start)
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    /// 'GIGS / wedding 23/5' → 'GIGS - wedding 23-5.txt'. Mirrors text_filename() in
+    /// the helper; this one only seeds the save panel, so a mismatch is harmless.
+    static func textFileName(for crate: String) -> String {
+        let unsafe = CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)
+        let flat = crate.replacingOccurrences(of: " / ", with: " - ")
+            .components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        return (flat.isEmpty ? "crate" : String(flat.prefix(80))) + ".txt"
+    }
+
+    static func chooseTextFile(suggested: String) -> String? {
+        let panel = NSSavePanel()
+        panel.message = "Where should the tracklist go?"
+        panel.nameFieldStringValue = suggested
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    static func chooseTextFolder(count: Int) -> String? {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a folder for \(count) tracklists — one .txt file per crate."
+        panel.prompt = "Export"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
 
