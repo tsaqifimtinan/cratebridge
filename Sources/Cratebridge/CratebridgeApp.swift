@@ -132,8 +132,8 @@ struct SettingsView: View {
             Text("Default locations use ~/Music/_Serato_ and ~/Music/rekordbox.xml. "
                + "Serato → rekordbox merges into that XML, keeping a .bak of the previous one. "
                + "rekordbox → Serato writes cues into the audio files, keeping a .bak of each.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(Theme.Font.body)
+                .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .formStyle(.grouped)
@@ -145,7 +145,7 @@ struct SettingsView: View {
             Text(path.tildeAbbreviated)
                 .lineLimit(1)
                 .truncationMode(.head)
-                .foregroundStyle(custom ? .primary : .secondary)
+                .foregroundStyle(custom ? Theme.text : Theme.textMuted)
             Spacer()
             Button("Choose…", action: choose).disabled(!custom)
         }
