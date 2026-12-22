@@ -18,16 +18,21 @@ struct CratebridgeApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands { menus }
 
-        // Gives the app menu its Settings… ⌘, item for free.
-        Settings {
+        // A plain Window rather than the Settings scene: that scene ignores
+        // .hiddenTitleBar, while this one keeps the three window buttons.
+        Window("Settings", id: settingsWindowID) {
             SettingsView().environmentObject(model)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)   // width is pinned, height can grow
     }
 
     @CommandsBuilder private var menus: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About Cratebridge") { showAbout() }
         }
+        // Replaces the item the Settings scene used to provide.
+        CommandGroup(replacing: .appSettings) { SettingsMenuButton() }
         // Single-window app — "New Window" would only confuse.
         CommandGroup(replacing: .newItem) {}
 
@@ -96,20 +101,37 @@ struct CratebridgeApp: App {
     }
 }
 
+private let settingsWindowID: String = "settings"
+
+/// A View of its own because openWindow is only readable from the environment.
+private struct SettingsMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") { openWindow(id: settingsWindowID) }
+            .keyboardShortcut(",")
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var model: Converter
     @AppStorage(textDetailsKey) private var textDetails = true
 
     private var custom: Bool { model.prefs.mode == "custom" }
 
+    private var divider: some View { Theme.border.frame(height: 1) }
+
     var body: some View {
-        Form {
+        VStack(alignment: .leading, spacing: 0) {
             Picker("Folders:", selection: Binding(get: { model.prefs.mode },
                                                   set: { m in Task { await model.setMode(m) } })) {
                 Text("Default locations").tag("default")
                 Text("Custom").tag("custom")
             }
             .pickerStyle(.radioGroup)
+            .horizontalRadioGroupLayout()
+            .padding(.vertical, Theme.Spacing.m)
+            divider
 
             LabeledContent("Serato folder:") {
                 pathRow(model.prefs.paths.serato) {
@@ -119,6 +141,8 @@ struct SettingsView: View {
                     }
                 }
             }
+            .padding(.vertical, Theme.Spacing.m)
+            divider
 
             LabeledContent("rekordbox XML:") {
                 pathRow(model.prefs.paths.output) {
@@ -127,8 +151,13 @@ struct SettingsView: View {
                     }
                 }
             }
+            .padding(.vertical, Theme.Spacing.m)
+            divider
 
             Toggle("Include BPM, key and length in text exports", isOn: $textDetails)
+                .toggleStyle(CheckboxToggleStyle(showsLabel: true))
+                .padding(.vertical, Theme.Spacing.m)
+            divider
 
             Text("Default locations use ~/Music/_Serato_ and ~/Music/rekordbox.xml. "
                + "Serato to rekordbox merges into that XML, keeping a .bak of the previous one. "
@@ -136,8 +165,22 @@ struct SettingsView: View {
                 .font(Theme.Font.body)
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, Theme.Spacing.m)
         }
-        .formStyle(.grouped)
+        // ponytail: a hand-built group, not Form(.grouped): macOS ignores
+        // .listRowBackground there, so its section fill can't take Theme.surface.
+        .padding(.horizontal, Theme.Spacing.l)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.medium))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium)
+            .strokeBorder(Theme.border, lineWidth: 1))
+        .padding([.horizontal, .bottom], Theme.Spacing.xl)
+        .padding(.top, Theme.Spacing.s)  // the title bar safe area already clears the traffic lights
+        .font(Theme.Font.body)
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        // Lets zoom grow the window taller; the width stays pinned at 480.
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.bg.ignoresSafeArea())
         .frame(width: 480)
     }
 
@@ -149,7 +192,9 @@ struct SettingsView: View {
                 .help(path)
                 .foregroundStyle(custom ? Theme.text : Theme.textMuted)
             Spacer()
-            Button("Choose…", action: choose).disabled(!custom)
+            Button("Choose…", action: choose)
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(!custom)
         }
     }
 }

@@ -5,7 +5,8 @@ import AppKit
 enum Theme {
     // MARK: Colors (dark / light)
 
-    static let bg              = dynamic(dark: 0x1A1A27, light: 0xF4F5FA)
+    static let bgNS            = dynamicNS(dark: 0x1A1A27, light: 0xF4F5FA)
+    static let bg              = Color(nsColor: bgNS)
     static let surface         = dynamic(dark: 0x22233A, light: 0xFFFFFF)
     static let surfaceRaised   = dynamic(dark: 0x2C2E48, light: 0xE9EBF5)
     static let surfaceSelected = dynamic(dark: 0x363955, light: 0xDDE0EF)
@@ -55,10 +56,14 @@ enum Theme {
     }
 
     private static func dynamic(dark: UInt32, light: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+        Color(nsColor: dynamicNS(dark: dark, light: light))
+    }
+
+    private static func dynamicNS(dark: UInt32, light: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return rgb(isDark ? dark : light)
-        })
+        }
     }
 
     private static func rgb(_ hex: UInt32) -> NSColor {
@@ -131,31 +136,38 @@ struct SecondaryButtonStyle: ButtonStyle {
 /// Flat 15pt checkbox. Shadows SwiftUI's own CheckboxToggleStyle inside this module;
 /// `.checkbox` still means the system one.
 struct CheckboxToggleStyle: ToggleStyle {
+    /// Custom styles get the label even under .labelsHidden(), so it's opt-in.
+    var showsLabel = false
+
     func makeBody(configuration: Configuration) -> some View {
-        Box(configuration: configuration)
+        Box(configuration: configuration, showsLabel: showsLabel)
     }
 
     private struct Box: View {
         let configuration: Configuration
+        let showsLabel: Bool
         @State private var hovered = false
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Theme.Radius.small)
             // A Button inside keeps it focusable and Space-toggleable from the keyboard.
             Button { configuration.isOn.toggle() } label: {
-                ZStack {
-                    if configuration.isOn {
-                        shape.fill(Theme.accent)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.onAccent)
-                    } else {
-                        shape.strokeBorder(Theme.controlBorder.opacity(hovered ? 1 : 0.6),
-                                           lineWidth: 1)
+                HStack(spacing: Theme.Spacing.s) {
+                    ZStack {
+                        if configuration.isOn {
+                            shape.fill(Theme.accent)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Theme.onAccent)
+                        } else {
+                            shape.strokeBorder(Theme.controlBorder.opacity(hovered ? 1 : 0.6),
+                                               lineWidth: 1)
+                        }
                     }
+                    .frame(width: 15, height: 15)
+                    .contentShape(shape)
+                    if showsLabel { configuration.label.contentShape(Rectangle()) }
                 }
-                .frame(width: 15, height: 15)
-                .contentShape(shape)
             }
             .buttonStyle(.plain)
             .onHover { hovered = $0 }
