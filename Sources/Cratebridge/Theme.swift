@@ -126,6 +126,50 @@ struct SecondaryButtonStyle: ButtonStyle {
     }
 }
 
+// MARK: - Checkbox
+
+/// Flat 15pt checkbox. Shadows SwiftUI's own CheckboxToggleStyle inside this module;
+/// `.checkbox` still means the system one.
+struct CheckboxToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Box(configuration: configuration)
+    }
+
+    private struct Box: View {
+        let configuration: Configuration
+        @State private var hovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.small)
+            // A Button inside keeps it focusable and Space-toggleable from the keyboard.
+            Button { configuration.isOn.toggle() } label: {
+                ZStack {
+                    if configuration.isOn {
+                        shape.fill(Theme.accent)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.onAccent)
+                    } else {
+                        shape.strokeBorder(Theme.controlBorder.opacity(hovered ? 1 : 0.6),
+                                           lineWidth: 1)
+                    }
+                }
+                .frame(width: 15, height: 15)
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .animation(.easeOut(duration: 0.1), value: configuration.isOn)
+            .animation(.easeOut(duration: 0.1), value: hovered)
+            // VoiceOver sees a native checkbox, so it reads checked / unchecked.
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+}
+
 // MARK: - CountBadge
 
 struct CountBadge: View {

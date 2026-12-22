@@ -15,6 +15,7 @@ struct CratebridgeApp: App {
         WindowGroup("Cratebridge") {
             ContentView().environmentObject(model)
         }
+        .windowStyle(.hiddenTitleBar)
         .commands { menus }
 
         // Gives the app menu its Settings… ⌘, item for free.
@@ -130,8 +131,8 @@ struct SettingsView: View {
             Toggle("Include BPM, key and length in text exports", isOn: $textDetails)
 
             Text("Default locations use ~/Music/_Serato_ and ~/Music/rekordbox.xml. "
-               + "Serato → rekordbox merges into that XML, keeping a .bak of the previous one. "
-               + "rekordbox → Serato writes cues into the audio files, keeping a .bak of each.")
+               + "Serato to rekordbox merges into that XML, keeping a .bak of the previous one. "
+               + "rekordbox to Serato writes cues into the audio files, keeping a .bak of each.")
                 .font(Theme.Font.body)
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -145,6 +146,7 @@ struct SettingsView: View {
             Text(path.tildeAbbreviated)
                 .lineLimit(1)
                 .truncationMode(.head)
+                .help(path)
                 .foregroundStyle(custom ? Theme.text : Theme.textMuted)
             Spacer()
             Button("Choose…", action: choose).disabled(!custom)

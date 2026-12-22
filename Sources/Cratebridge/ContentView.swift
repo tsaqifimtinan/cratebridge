@@ -7,24 +7,19 @@ struct ContentView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
-            PathSidebar()
-                .frame(width: 210)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(Theme.surface)
-            Rectangle().fill(Theme.border).frame(width: 1)
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                    DirectionBar()
-                    crateList
-                }
-                .padding([.horizontal, .top], Theme.Spacing.l)
-                footer
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+                DirectionBar()
+                crateList
             }
-            .background(Theme.bg)
+            .padding(.horizontal, Theme.Spacing.l)
+            // The hidden title bar's safe area already clears the traffic lights.
+            .padding(.top, Theme.Spacing.s)
+            footer
         }
+        .background(Theme.bg.ignoresSafeArea())
         .foregroundStyle(Theme.text)
-        .frame(minWidth: 760, minHeight: 480)
+        .frame(minWidth: 620, minHeight: 440)
         .sheet(isPresented: .init(get: { model.pending != nil },
                                   set: { if !$0 { model.pending = nil } })) {
             if let counts = model.pending {
@@ -297,36 +292,6 @@ private struct SegmentStyle: ButtonStyle {
     }
 }
 
-private struct PathSidebar: View {
-    @EnvironmentObject var model: Converter
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            HStack(spacing: Theme.Spacing.s) {
-                Image(systemName: "music.note.list")
-                    .foregroundStyle(Theme.textMuted)
-                    .frame(width: 16)
-                Text(model.source.tildeAbbreviated)
-            }
-            Image(systemName: "arrow.down")
-                .font(Theme.Font.caption)
-                .foregroundStyle(Theme.textMuted)
-                .frame(width: 16)
-            HStack(spacing: Theme.Spacing.s) {
-                Color.clear.frame(width: 16, height: 1)
-                Text(model.destination.tildeAbbreviated)
-            }
-            Button("Change…") { Panels.openSettings() }
-                .controlSize(.small)
-                .padding(.top, Theme.Spacing.s)
-        }
-        .font(Theme.Font.body)
-        .lineLimit(1)
-        .truncationMode(.head)
-        .padding(Theme.Spacing.l)
-    }
-}
-
 private struct SearchField: View {
     @Binding var query: String
     @FocusState.Binding var focused: Bool
@@ -367,6 +332,7 @@ private struct CrateListHeader: View {
                 set: { model.setAll($0) }
             ))
             .labelsHidden()
+            .toggleStyle(CheckboxToggleStyle())
             .accessibilityLabel("Select All")
             .frame(width: 20)
             Text("Crate")
@@ -395,6 +361,7 @@ private struct CrateRow: View {
         HStack(spacing: 10) {
             Toggle("", isOn: Binding(get: { crate.isOn }, set: { _ in toggle() }))
                 .labelsHidden()
+                .toggleStyle(CheckboxToggleStyle())
                 .accessibilityLabel(crate.name)
                 .frame(width: 20)
             Text(crate.name)
@@ -529,13 +496,6 @@ private struct WaveformProgress: View {
 // MARK: - panels
 
 enum Panels {
-    /// SettingsLink is macOS 14+, and AppKit renamed the action in the same release.
-    static func openSettings() {
-        let selector = if #available(macOS 14, *) { Selector(("showSettingsWindow:")) }
-                       else { Selector(("showPreferencesWindow:")) }
-        NSApp.sendAction(selector, to: nil, from: nil)
-    }
-
     /// NSOpenPanel directly rather than .fileImporter — the app is unsandboxed, so
     /// there is nothing a security-scoped bookmark would buy us here.
     static func chooseFolder(title: String, start: String) -> String? {

@@ -11,7 +11,7 @@ enum Direction: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var label: String {
-        self == .seratoToRekordbox ? "Serato → rekordbox" : "rekordbox → Serato"
+        self == .seratoToRekordbox ? "Serato to rekordbox" : "rekordbox to Serato"
     }
     /// True when the conversion rewrites the user's audio files.
     var writesAudioFiles: Bool { self == .rekordboxToSerato }
