@@ -19,6 +19,7 @@ struct ContentView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
         .frame(minWidth: 620, minHeight: 440)
         .sheet(isPresented: .init(get: { model.pending != nil },
                                   set: { if !$0 { model.pending = nil } })) {
@@ -248,7 +249,7 @@ private struct DirectionBar: View {
             }
         }
         .padding(2)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.medium))
+        .background(Theme.surfaceRaised, in: Capsule())
         // VoiceOver gets the same segmented Picker this used to be.
         .accessibilityRepresentation {
             Picker("", selection: selection) {
@@ -281,12 +282,13 @@ private struct SegmentStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(Theme.Font.label)
+                .textCase(.uppercase)
                 .foregroundStyle(selected ? Theme.onAccent : Theme.text)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background(fill, in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
-                .contentShape(Rectangle())
+                .background(fill, in: Capsule())
+                .contentShape(Capsule())
                 .opacity(isEnabled ? 1 : 0.4)
         }
     }

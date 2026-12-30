@@ -5,29 +5,29 @@ import AppKit
 enum Theme {
     // MARK: Colors (dark / light)
 
-    static let bgNS            = dynamicNS(dark: 0x1A1A27, light: 0xF4F5FA)
+    static let bgNS            = dynamicNS(dark: 0x141413, light: 0xF3F2EE)
     static let bg              = Color(nsColor: bgNS)
-    static let surface         = dynamic(dark: 0x22233A, light: 0xFFFFFF)
-    static let surfaceRaised   = dynamic(dark: 0x2C2E48, light: 0xE9EBF5)
-    static let surfaceSelected = dynamic(dark: 0x363955, light: 0xDDE0EF)
-    static let border          = dynamic(dark: 0x363955, light: 0xD3D6E8)
-    static let controlBorder   = dynamic(dark: 0x7D80A6, light: 0x6F7294)
-    static let text            = dynamic(dark: 0xFFFFFF, light: 0x1A1A27)
-    static let textMuted       = dynamic(dark: 0xB4B6D0, light: 0x50536F)
-    static let accent          = dynamic(dark: 0x0A6FD6, light: 0x0A6FD6)
-    static let onAccent        = Color.white
-    static let accentText      = dynamic(dark: 0x5CB0FF, light: 0x0A62BD)
-    static let waveform        = dynamic(dark: 0xA9A6E8, light: 0x5550B8)
-    static let success         = dynamic(dark: 0x4CD98A, light: 0x136C3B)
-    static let warning         = dynamic(dark: 0xFFB454, light: 0x8A4F00)
-    static let danger          = dynamic(dark: 0xFF8A82, light: 0xB3261E)
+    static let surface         = dynamic(dark: 0x1C1C1A, light: 0xFAF9F6)
+    static let surfaceRaised   = dynamic(dark: 0x252523, light: 0xE8E6E0)
+    static let surfaceSelected = dynamic(dark: 0x31312E, light: 0xDCDAD2)
+    static let border          = dynamic(dark: 0x34342F, light: 0xD6D3CA)
+    static let controlBorder   = dynamic(dark: 0x7A7870, light: 0x77746A)
+    static let text            = dynamic(dark: 0xEDEBE6, light: 0x1A1A18)
+    static let textMuted       = dynamic(dark: 0xA8A69E, light: 0x57554F)
+    static let accent          = dynamic(dark: 0xEDEBE6, light: 0x1A1A18)
+    static let onAccent        = dynamic(dark: 0x141413, light: 0xF3F2EE)
+    static let accentText      = dynamic(dark: 0xEDEBE6, light: 0x1A1A18)
+    static let waveform        = dynamic(dark: 0xEDEBE6, light: 0x1A1A18)
+    static let success         = dynamic(dark: 0x86C79C, light: 0x1F6B3F)
+    static let warning         = dynamic(dark: 0xE2AE62, light: 0x80500A)
+    static let danger          = dynamic(dark: 0xF08C82, light: 0xA2312A)
 
     // MARK: Radius
 
     enum Radius {
-        static let small: CGFloat = 4
-        static let medium: CGFloat = 8
-        static let large: CGFloat = 16
+        static let small: CGFloat = 2
+        static let medium: CGFloat = 4
+        static let large: CGFloat = 8
     }
 
     // MARK: Spacing
@@ -88,16 +88,17 @@ struct PrimaryButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(Theme.Font.label)
+                .textCase(.uppercase)
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.vertical, Theme.Spacing.s)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.medium))
+                .background(Theme.accent, in: Capsule())
                 .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.medium)
-                        .fill(Color.black.opacity(configuration.isPressed ? 0.2 : 0))
+                    Capsule()
+                        .fill(Theme.bg.opacity(configuration.isPressed ? 0.2 : 0))
                 )
                 .opacity(isEnabled ? 1 : 0.4)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
+                .contentShape(Capsule())
         }
     }
 }
@@ -114,19 +115,20 @@ struct SecondaryButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(Theme.Font.label)
+                .textCase(.uppercase)
                 .foregroundStyle(Theme.text)
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.vertical, Theme.Spacing.s)
                 .background(
                     configuration.isPressed ? Theme.surfaceSelected : Theme.surfaceRaised,
-                    in: RoundedRectangle(cornerRadius: Theme.Radius.medium)
+                    in: Capsule()
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.medium)
+                    Capsule()
                         .strokeBorder(Theme.controlBorder, lineWidth: 1)
                 )
                 .opacity(isEnabled ? 1 : 0.4)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
+                .contentShape(Capsule())
         }
     }
 }
