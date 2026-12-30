@@ -174,7 +174,6 @@ ul, ol { list-style: none; margin: 0 0 24px; padding: 0; }
 .logo { font-weight: 600; text-transform: uppercase; letter-spacing: -0.05em; }
 
 .hero {
-  --mark: clamp(56px, 14vw, 168px);
   --lift: clamp(64px, 12vw, 160px);
   display: flex;
   flex-direction: column;
@@ -197,14 +196,14 @@ ul, ol { list-style: none; margin: 0 0 24px; padding: 0; }
   stroke-dasharray: 0.15 0.85;
   stroke-dashoffset: -0.4; /* keeps a tick off the arc joins, which render as a blob */
 }
-/* Overlaps the ring and only the foot of the wordmark, so the name stays readable. */
+/* Overlaps the ring but starts below the wordmark, so the name is never covered. */
 .shot {
   position: relative;
   display: block;
   width: min(100%, 880px);
   height: auto;
-  aspect-ratio: 16 / 10; /* reserves the space before the image loads; match the screenshot */
-  margin: calc(-1 * var(--lift) - 0.17 * var(--mark)) 0 32px;
+  aspect-ratio: 1600 / 951; /* reserves the space before the image loads; match the screenshot */
+  margin: calc(8px - var(--lift)) 0 32px;
 }
 .placeholder {
   display: grid;
