@@ -56,15 +56,30 @@ func fetch() (release, error) {
 	return release{}, fmt.Errorf("release %s has no %s", gh.TagName, dmgName)
 }
 
+func fail(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, "{\"error\":%q}\n", msg)
+}
+
 // Handler is the Vercel Function entry point.
 func Handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	// Both checks come before GitHub: a query string would skip the edge cache
+	// and let anyone spend our rate limit.
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		fail(w, http.StatusBadRequest, "query string not allowed")
+		return
+	}
 	rel, err := fetch()
 	if err != nil {
 		log.Print(err)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusBadGateway)
-		fmt.Fprintln(w, `{"error":"release info unavailable"}`)
+		fail(w, http.StatusBadGateway, "release info unavailable")
 		return
 	}
 	// s-maxage: Vercel's edge keeps it for an hour, browsers revalidate.

@@ -61,3 +61,38 @@ func TestHandler(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectedBeforeGitHub(t *testing.T) {
+	calls := 0
+	github := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
+	defer github.Close()
+	oldURL := latestURL
+	defer func() { latestURL = oldURL }()
+	latestURL = github.URL
+
+	for _, tc := range []struct {
+		method, target string
+		want           int
+	}{
+		{"GET", "/api/release?x=1", 400},
+		{"GET", "/api/release?", 400},
+		{"POST", "/api/release", 405},
+		{"HEAD", "/api/release", 405},
+		{"DELETE", "/api/release?x=1", 405},
+	} {
+		rec := httptest.NewRecorder()
+		Handler(rec, httptest.NewRequest(tc.method, tc.target, nil))
+		if rec.Code != tc.want {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.target, rec.Code, tc.want)
+		}
+		if cache := rec.Header().Get("Cache-Control"); cache != "no-store" {
+			t.Errorf("%s %s Cache-Control = %q", tc.method, tc.target, cache)
+		}
+		if tc.want == 405 && rec.Header().Get("Allow") != "GET" {
+			t.Errorf("%s %s Allow = %q", tc.method, tc.target, rec.Header().Get("Allow"))
+		}
+	}
+	if calls != 0 {
+		t.Errorf("GitHub was called %d times", calls)
+	}
+}
