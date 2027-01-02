@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -65,7 +67,6 @@ func fail(w http.ResponseWriter, status int, msg string) {
 // Handler is the Vercel Function entry point.
 func Handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	log.Printf("DEBUG rawquery=%q requesturi=%q urlpath=%q", r.URL.RawQuery, r.RequestURI, r.URL.Path)
 	// Both checks come before GitHub: a query string would skip the edge cache
 	// and let anyone spend our rate limit.
 	if r.Method != http.MethodGet {
@@ -74,6 +75,8 @@ func Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		// Names only: values can be tokens.
+		log.Printf("rejected query parameters: %q", slices.Collect(maps.Keys(r.URL.Query())))
 		fail(w, http.StatusBadRequest, "query string not allowed")
 		return
 	}

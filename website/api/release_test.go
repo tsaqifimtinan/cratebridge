@@ -96,3 +96,25 @@ func TestRejectedBeforeGitHub(t *testing.T) {
 		t.Errorf("GitHub was called %d times", calls)
 	}
 }
+
+// On Vercel, RequestURI is the bare path even when the caller sent a query
+// string; only URL.RawQuery carries it. Seen in preview logs.
+func TestVercelRequestShape(t *testing.T) {
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"assets":[{"name":"Cratebridge.dmg"}]}`))
+	}))
+	defer github.Close()
+	oldURL := latestURL
+	defer func() { latestURL = oldURL }()
+	latestURL = github.URL
+
+	for query, want := range map[string]int{"": 200, "x=1": 400} {
+		req := httptest.NewRequest("GET", "/api/release", nil)
+		req.URL.RawQuery = query
+		rec := httptest.NewRecorder()
+		Handler(rec, req)
+		if rec.Code != want {
+			t.Errorf("RawQuery %q = %d, want %d", query, rec.Code, want)
+		}
+	}
+}
